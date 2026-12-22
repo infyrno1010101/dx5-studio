@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 [[ "$(uname -m)" == x86_64 ]]
 version=${1:?Provide a version such as v1.0}
 [[ "$version" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+if [[ "$version" != "$(cat VERSION)" ]]; then
+  echo "Release tag must match VERSION" >&2
+  exit 1
+fi
 mkdir -p build dist
 work=$(mktemp -d "$PWD/build/appimage.XXXXXXXX")
 app="$work/AppDir"
@@ -16,6 +20,7 @@ sed -i 's/URUNTIME_EXTRACT=3/URUNTIME_EXTRACT=2/' "$work/runtime"
 grep -aq 'URUNTIME_EXTRACT=2' "$work/runtime"
 python -m PyInstaller --clean --noconfirm --onedir --name dx5-studio \
   --paths . --distpath "$work/dist" --workpath "$work/build" --specpath "$work" \
+  --add-data "$PWD/VERSION:." \
   --add-data "$PWD/icon.svg:." --add-data "$PWD/assets/AutoEq-in-ear.csv:assets" \
   --collect-submodules scipy._external.array_api_compat.numpy \
   --hidden-import PyQt6.QtSvg --hidden-import hid appimage/entry.py

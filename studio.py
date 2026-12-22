@@ -1134,7 +1134,11 @@ class Studio(QWidget):
         right.addWidget(self.scroll, 5)
         self.curve.expand.toggled.connect(self.scroll.setHidden)
         self.note = label("Keep playback volume low when switching.", 13)
-        root.addWidget(self.note)
+        footer = box()
+        footer.addWidget(self.note, 1)
+        self.version_label = label((ROOT / "VERSION").read_text().strip(), 13)
+        footer.addWidget(self.version_label)
+        root.addLayout(footer)
         self.populate(0)
         self.start()
 

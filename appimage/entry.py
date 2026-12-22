@@ -26,6 +26,18 @@ def smoke_test():
         window.show()
         window.worker.wait()
         app.processEvents()
+
+        def check_footer():
+            label = window.version_label
+            assert label.isVisible() and label.width() >= label.sizeHint().width()
+            assert label.geometry().left() > window.note.geometry().right()
+            assert (
+                label.geometry().right()
+                == window.width() - window.layout().contentsMargins().right() - 1
+            )
+            assert label.geometry().bottom() >= window.height() - 50
+
+        check_footer()
         assert window.welcome.isVisible() and not window.items
         assert not studio.QPixmap(str(studio.ROOT / "icon.svg")).isNull()
         assert callable(hid.enumerate)
@@ -44,6 +56,8 @@ def smoke_test():
         plot.expand.click()
         app.processEvents()
         assert not window.scroll.isVisible() and not plot.grab().isNull()
+        check_footer()
+        print(f"Native footer {window.version_label.text()}")
         assert plot.layers
         plot.expand.click()
         assert window.scroll.isVisible()
