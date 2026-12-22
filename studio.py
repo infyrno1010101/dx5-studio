@@ -1,6 +1,7 @@
 import json
 import math
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -44,6 +45,8 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +54,7 @@ from PyQt6.QtWidgets import (
 import library_transfer as transfer
 import photos
 import squig
+import squig_updates
 import storage
 import tonality
 import tunings
@@ -438,6 +442,7 @@ class SquigDialog(QDialog):
     def __init__(self, studio, device=None):
         super().__init__(studio)
         self.device = device
+        self.review_name = None
         self.setWindowTitle(
             "New tuning" if device else "Squiglink  •  IEM measurements"
         )
@@ -730,7 +735,7 @@ class SquigDialog(QDialog):
                 )
                 view = dict(self.device, **self.result_item)
             else:
-                self.name.setText(self.result_item["name"])
+                self.name.setText(self.review_name or self.result_item["name"])
                 view = self.result_item
             self.tuning.setText(tonality.display(tonality.summary(view)))
             self.tuning.show()
@@ -951,6 +956,8 @@ class Studio(QWidget):
         header.addWidget(icon)
         header.addWidget(label("DX5 Studio", 22, "white", True))
         header.addWidget(button("Squiglink", self.squiglink))
+        self.check_button = button("IEM updates", self.show_updates)
+        header.addWidget(self.check_button)
         header.addStretch()
         self.status = label("", 14, GREEN, True)
         header.addWidget(self.status)
@@ -1158,8 +1165,209 @@ class Studio(QWidget):
         root.addLayout(footer)
         self.populate(0)
         self.start()
+        self.check_task = None
+        self.check_report = squig_updates.read(DATA)
+        self.check_message = ""
+        self.check_pref = DATA / "auto-squig-check"
+        self.check_timer = QTimer(self)
+        self.check_timer.timeout.connect(self.check_due)
+        self.check_timer.start(15 * 60 * 1000)
+        QTimer.singleShot(3000, self.check_due)
+        self.update_badge()
+
+    def update_badge(self):
+        names = {d["name"] for d in self.items if d["kind"] == "IEM"}
+        changes = sum(
+            d in names and s in ("New source", "Revised")
+            for d, s, _, _ in self.check_report["rows"]
+        )
+        if self.check_report.get("reviewed"):
+            changes = 0
+        self.check_button.setText(
+            "Checking…"
+            if self.check_task
+            else f"IEM updates ({changes})"
+            if changes
+            else "IEM updates"
+        )
+        self.check_button.setToolTip(
+            self.check_message or "Check Squiglink for new and revised IEM measurements"
+        )
+
+    def check_due(self):
+        if (
+            self.check_timer.isActive()
+            and self.check_pref.exists()
+            and time.time() - self.check_report["checked"] >= squig_updates.DAY
+        ):
+            self.start_check()
+
+    def start_check(self):
+        devices = [d for d in self.items if d["kind"] == "IEM"]
+        if self.check_task or not devices:
+            return
+        self.check_message = "Connecting to Squiglink…"
+        self.check_task = SquigTask(self)
+        self.check_task.job = (squig_updates.check, DATA, devices)
+        self.check_task.progress.connect(self.check_progress)
+        self.check_task.finished.connect(self.finish_check)
+        self.update_badge()
+        self.check_task.start()
+
+    def check_progress(self, message):
+        self.check_message = message
+        self.check_button.setToolTip(message)
+
+    def finish_check(self):
+        task = self.check_task
+        self.check_task = None
+        task.deleteLater()
+        if isinstance(task.result, dict):
+            self.check_report = task.result
+            self.check_message = ""
+        else:
+            self.check_message = str(task.result or "Check cancelled")[:180]
+        self.update_badge()
+
+    def show_updates(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Squiglink • IEM updates")
+        dlg.resize(880, 590)
+        layout = box(dlg, True, 18, 10)
+        controls = box()
+        layout.addLayout(controls)
+        auto = QCheckBox("Check daily while DX5 Studio is open")
+        auto.setChecked(self.check_pref.exists())
+        controls.addWidget(auto)
+        controls.addStretch()
+        run = button("Check now", self.start_check)
+        controls.addWidget(run)
+
+        def preference(on):
+            try:
+                if on:
+                    self.check_pref.touch()
+                    self.check_due()
+                else:
+                    self.check_pref.unlink(missing_ok=True)
+            except OSError as exc:
+                with QSignalBlocker(auto):
+                    auto.setChecked(self.check_pref.exists())
+                QMessageBox.warning(dlg, "Could not save setting", str(exc))
+
+        auto.toggled.connect(preference)
+        info = label("")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        tree = QTreeWidget()
+        tree.setHeaderLabels(["IEM / measurement", "Reviewer", "Status"])
+        tree.setColumnWidth(0, 420)
+        tree.setColumnWidth(1, 165)
+        layout.addWidget(tree, 1)
+        help_text = label(
+            "The first check sets a baseline. Later checks compare left and right files from matching models. Checks contact public measurement sites and never apply filters or write to the DAC."
+        )
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+        actions = box()
+        layout.addLayout(actions)
+
+        def mark_reviewed():
+            report = dict(self.check_report, reviewed=True)
+            try:
+                squig_updates.save(DATA, report)
+            except OSError as exc:
+                QMessageBox.warning(dlg, "Could not save setting", str(exc))
+                return
+            self.check_report = report
+            self.update_badge()
+
+        reviewed = button("Mark reviewed", mark_reviewed)
+        actions.addWidget(reviewed)
+        actions.addStretch()
+        review = button("Review in Squiglink", dlg.accept)
+        actions.addWidget(review)
+        actions.addWidget(button("Close", dlg.reject))
+
+        def selected():
+            entry = tree.currentItem()
+            return entry.data(0, Qt.ItemDataRole.UserRole) if entry else None
+
+        tree.currentItemChanged.connect(lambda *_: review.setEnabled(bool(selected())))
+        previous = None
+
+        def render():
+            nonlocal previous
+            report = self.check_report
+            devices = [d["name"] for d in self.items if d["kind"] == "IEM"]
+            run.setEnabled(bool(devices) and not self.check_task)
+            reviewed.setEnabled(
+                not self.check_task
+                and not report.get("reviewed")
+                and any(r[1] in ("Revised", "New source") for r in report["rows"])
+            )
+            date = (
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(report["checked"]))
+                if report["checked"]
+                else "Not checked yet"
+            )
+            info.setText(
+                (self.check_message or f"{date}   •   {report.get('note', '')}")
+                if devices
+                else "Add an IEM to check for measurements."
+            )
+            if previous is report:
+                return
+            previous = report
+            tree.clear()
+            review.setEnabled(False)
+            for index, entry in enumerate(self.items):
+                if entry["kind"] != "IEM":
+                    continue
+                device = entry["name"]
+                rows = [r for r in report["rows"] if r[0] == device]
+                found = sum(bool(r[2]) and r[1] != "Unavailable" for r in rows)
+                changes = sum(r[1] in ("New source", "Revised") for r in rows)
+                status = (
+                    f"{changes} updates"
+                    if changes
+                    else "Not checked"
+                    if not rows
+                    else "No match"
+                    if not rows[0][2]
+                    else f"{found} / {len(rows)} checked"
+                )
+                group = QTreeWidgetItem(tree, [device, "", status])
+                group.setExpanded(bool(changes))
+                for _, status, row, same in sorted(
+                    rows, key=lambda r: r[1] not in ("New source", "Revised")
+                ):
+                    if not row:
+                        continue
+                    item = QTreeWidgetItem(group, [row[0], row[1], status])
+                    item.setToolTip(0, row[0])
+                    item.setToolTip(
+                        2, "Within 0.01 dB of saved response" if same else status
+                    )
+                    if status != "Unavailable":
+                        item.setData(0, Qt.ItemDataRole.UserRole, [index, row])
+                    if status in ("New source", "Revised"):
+                        item.setForeground(2, QColor(GREEN))
+
+        timer = QTimer(dlg)
+        timer.timeout.connect(render)
+        timer.start(350)
+        render()
+        accepted = dlg.exec()
+        timer.stop()
+        row = selected()
+        dlg.deleteLater()
+        if accepted and row:
+            self.review_measurement(*row)
 
     def populate(self, idx):
+        if hasattr(self, "check_report"):
+            self.update_badge()
         self.list.blockSignals(True)
         self.list.clear()
         for item in self.items:
@@ -1274,11 +1482,11 @@ class Studio(QWidget):
             title = tunings.title(variant)
             position = positions.get(title) if idx else 0
             if position is None or position in visible:
-                if preset and variant.get("signature") == "AutoEq":
-                    # Use the full saved name, including any duplicate-source suffix.
-                    curve_name = (
-                        title if title.startswith("AutoEQ · ") else "AutoEQ · " + title
-                    )
+                signature = variant.get("signature")
+                if preset and signature in ("AutoEq", "Squiglink"):
+                    source = "AutoEQ" if signature == "AutoEq" else "Squiglink"
+                    prefix = source + " · "
+                    curve_name = title if title.startswith(prefix) else prefix + title
                     while curve_name in comparison:
                         curve_name += " (2)"
                     comparison[curve_name] = preset["bands_left"]
@@ -1498,6 +1706,13 @@ class Studio(QWidget):
         if self.busy and self.worker.job[0] != "read":
             event.ignore()
         else:
+            if self.check_task and self.check_task.isRunning():
+                self.check_task.requestInterruption()
+                self.check_task.finished.connect(self.close)
+                self.check_button.setText("Stopping…")
+                event.ignore()
+                return
+            self.check_timer.stop()
             self.worker.wait()
             event.accept()
 
@@ -1866,6 +2081,34 @@ class Studio(QWidget):
         items = self.items.copy()
         items.insert(j, items.pop(first))
         QTimer.singleShot(0, lambda: self.commit(items, j))
+
+    def review_measurement(self, index, measurement):
+        name, source, base, stem = measurement
+        target = self.items[index]
+        dlg = SquigDialog(self)
+        try:
+            dlg.load({base: (source, [(name, stem)])})
+            dlg.refresh.hide()
+            dlg.search.hide()
+            dlg.save.hide()
+            dlg.setWindowTitle("Save a tuning for " + target["name"])
+            dlg.local.setText("Save tuning")
+            dlg.name.setPlaceholderText("Tuning name")
+            dlg.review_name = tunings.unique(target, "Squiglink · " + source)
+            if not dlg.exec():
+                return
+            result = dlg.result_item
+            title = result["name"]
+            note = " ".join(result["source"].splitlines())
+            variant = {
+                "signature": "Squiglink",
+                "tuning": tunings.unique(target, title),
+                "text": result["text"].rstrip() + f"\n# {note}\n# {result['url']}\n",
+            }
+            self.first = False
+            self.change(tunings.append(self.items[index], variant), index)
+        finally:
+            dlg.deleteLater()
 
     def squiglink(self, attach=False):
         dlg = SquigDialog(self)

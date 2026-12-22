@@ -147,6 +147,18 @@ def smoke_test():
         plot.legend[names[1]].click()
         assert plot.visible_keys == names
         print("Multi-AutoEQ comparison passed")
+        squig = dict(extra, signature="Squiglink", tuning="Squiglink · Demo")
+        window.change(studio.tunings.append(window.item, squig), 0)
+        app.processEvents()
+        assert not plot.grab().isNull()
+        assert plot.active_key == squig["tuning"]
+        assert plot.visible_keys[-4:] == (*names, squig["tuning"])
+        assert plot.source_labels[-1] == "Squiglink"
+        plot.legend[squig["tuning"]].click()
+        assert squig["tuning"] not in plot.visible_keys
+        assert plot.active_key == squig["tuning"]
+        assert window.check_button.isVisible() and window.check_task is None
+        print("Squiglink comparison passed")
         transfer = studio.transfer
         example = studio.DATA / "sample.png"
         assert studio.QPixmap(str(studio.ROOT / "icon.svg")).save(str(example))
@@ -159,7 +171,7 @@ def smoke_test():
         assert (dest / "manual-preview").exists()
         assert Path(items[0]["photo"]).read_bytes() == example.read_bytes()
         assert items[0]["text"] == text
-        assert items[0]["tunings"][-3:] == extras
+        assert items[0]["tunings"][-4:] == [*extras, squig]
         print("Portable library self-test passed")
         window.close()
         print("DX5 Studio self-test passed")

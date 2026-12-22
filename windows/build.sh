@@ -31,7 +31,7 @@ cp -r "$qt"/Qt6/plugins/{platforms,iconengines,styles,networkinformation} "$plug
 mkdir -p "$plugins"/{imageformats,tls}
 cp "$qt"/Qt6/plugins/imageformats/q{gif,ico,jpeg,svg,tiff,webp}.dll "$plugins/imageformats/"
 cp "$qt"/Qt6/plugins/tls/qschannelbackend.dll "$plugins/tls/"
-cp app_paths.py library_transfer.py community.py engine.py photos.py response_plot.py squig.py storage.py studio.py tonality.py tunings.py VERSION icon.svg LICENSE README.md NOTICE.md "$app/"
+cp app_paths.py library_transfer.py community.py squig_updates.py engine.py photos.py response_plot.py squig.py storage.py studio.py tonality.py tunings.py VERSION icon.svg LICENSE README.md NOTICE.md "$app/"
 cp appimage/entry.py "$app/dx5launch.py"
 cp assets/AutoEq-{in-ear.csv,LICENSE.txt} "$app/assets/"
 cp tuning/fitter.py "$app/tuning/"

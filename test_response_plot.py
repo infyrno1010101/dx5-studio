@@ -158,6 +158,7 @@ class PlotTests(unittest.TestCase):
             "AutoEQ · One",
             "AutoEQ · Two",
             "AutoEQ · One 2",
+            "Squiglink · One",
         )
         sources = {
             key: [dict(self.bands[0], gain_db=i - 3)] for i, key in enumerate(names)
@@ -167,7 +168,8 @@ class PlotTests(unittest.TestCase):
         p.pin = 777
         p.grab()
         self.assertEqual(p.visible_keys, names)
-        self.assertEqual(len(set(p.colors.values())), 7)
+        self.assertEqual(len(set(p.colors.values())), 8)
+        self.assertEqual(p.source_labels[-1], "Squiglink")
         cache = p.curves
         for width in (550, 950):
             p.resize(width, 380)

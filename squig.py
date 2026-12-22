@@ -4,6 +4,8 @@ import gzip
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 
 import requests
@@ -85,11 +87,11 @@ def fetch(url, limit=5000000):
 
 
 def store(path, catalog):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(
-        gzip.compress(json.dumps(catalog, ensure_ascii=False).encode(), mtime=0)
-    )
-    tmp.replace(path)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(
+            gzip.compress(json.dumps(catalog, ensure_ascii=False).encode(), mtime=0)
+        )
+    Path(tmp.name).replace(path)
 
 
 def load(data):
@@ -160,12 +162,7 @@ def samples(text):
     return np.asarray(points)
 
 
-def generate(row, bass, shape, progress, cancelled):
-    from tuning.fitter import fit
-
-    name, source, base, stem = row
-    progress("Fetching left and right measurements…")
-
+def stereo_pair(base, stem):
     def channel(side):
         return samples(
             fetch(base + "data/" + quote(stem + " " + side + ".txt", safe=""), 2000000)
@@ -181,6 +178,16 @@ def generate(row, bass, shape, progress, cancelled):
                     raise ValueError(
                         "Could not load both channels. Choose another variant or source."
                     ) from e
+    return pair, num
+
+
+def generate(row, bass, shape, progress, cancelled):
+    from tuning.fitter import fit
+
+    name, source, base, stem = row
+    progress("Fetching left and right measurements…")
+
+    pair, num = stereo_pair(base, stem)
     if cancelled():
         return None
     progress("Fitting ten filters and checking six sample rates…")

@@ -37,16 +37,10 @@ def biquad(f, fc, gain, q, kind="PK", rate=48000):
 DEFAULT_TARGET = Path(__file__).resolve().parents[1] / "assets/AutoEq-in-ear.csv"
 
 
-def fit(
-    channels,
-    bass=8,
-    target_path=DEFAULT_TARGET,
-    shape="Balanced",
-):
-    """Fit two raw (Hz, SPL) arrays using the shared DX5 stereo EQ."""
+def stereo_response(channels):
     f = np.geomspace(20, 16000, 481)
-    if len(channels) != 2 or not 0 <= bass <= 12:
-        raise ValueError("Expected stereo measurements and a 0–12 dB target shelf.")
+    if len(channels) != 2:
+        raise ValueError("Expected stereo measurements.")
     traces = []
     for raw in channels:
         if (
@@ -73,6 +67,19 @@ def fit(
         raise ValueError("Left and right levels diverge. Try a different sample.")
     measured = np.mean(traces, axis=0)
     measured -= np.interp(1000, f, measured)
+    return f, measured
+
+
+def fit(
+    channels,
+    bass=8,
+    target_path=DEFAULT_TARGET,
+    shape="Balanced",
+):
+    """Fit two raw (Hz, SPL) arrays using the shared DX5 stereo EQ."""
+    if not 0 <= bass <= 12:
+        raise ValueError("Expected a 0–12 dB target shelf.")
+    f, measured = stereo_response(channels)
     target = np.loadtxt(target_path, skiprows=1, delimiter=",")
     goal = np.interp(f, *target.T) + biquad(f, 105, bass, 0.7, "LSC")
     goal -= np.interp(1000, f, goal)

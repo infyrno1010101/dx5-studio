@@ -177,7 +177,7 @@ class CurveButton(QPushButton):
         if self.hasFocus():
             p.setPen(color)
             p.drawRect(cell.adjusted(1, 1, -1, -1))
-        title = name.removeprefix("AutoEQ · ")
+        title = name.removeprefix("AutoEQ · ").removeprefix("Squiglink · ")
         suffix = "  ·  Hidden"
         if visible and name in plot.curves:
             suffix = "  " + db(plot.curves[name][plot.reading_index()])
@@ -236,6 +236,7 @@ class ResponsePlot(QWidget):
         self.legend = {}
         self.colors = {}
         self.extra_rows = 0
+        self.source_labels = []
         self.compare.hide()
         self.compare.toggled.connect(lambda on: self.switch_mode(on, self.bands))
         self.bands.toggled.connect(lambda on: self.switch_mode(on, self.compare))
@@ -257,10 +258,15 @@ class ResponsePlot(QWidget):
         quick = [key for key in self.sources if key in TUNING_COLORS]
         extras = [key for key in self.sources if key not in TUNING_COLORS]
         columns = max(1, int(rect.width() // 163))
-        rows = [quick] + [
-            extras[i : i + columns] for i in range(0, len(extras), columns)
-        ]
-        self.extra_rows = len(rows) - 1 if self.compare.isChecked() else 0
+        rows = [quick]
+        self.source_labels = []
+        if self.compare.isChecked():
+            for source in ("AutoEQ", "Squiglink"):
+                group = [key for key in extras if key.startswith(source + " · ")]
+                for i in range(0, len(group), columns):
+                    rows.append(group[i : i + columns])
+                    self.source_labels.append(source)
+        self.extra_rows = len(self.source_labels)
         self.setMinimumHeight(228 + self.extra_rows * 26)
         for row, names in enumerate(rows):
             for i, name in enumerate(names):
@@ -605,9 +611,10 @@ class ResponsePlot(QWidget):
         p.fillRect(QRectF(16, 51, self.width() - 32, 1), QColor("#384451"))
         label(p, QRectF(3, 53, 37, 24), "dB", "#acbbca", 11, 600, RIGHT)
         comparing = self.compare.isChecked()
-        if self.extra_rows:
-            label(p, QRectF(1, 79, 46, 24), "AutoEQ", "#c3cede", 10, 600)
-            p.fillRect(QRectF(left, 78, rect.width(), 1), QColor("#384451"))
+        for i, source in enumerate(self.source_labels):
+            top_row = 78 + i * 26
+            label(p, QRectF(1, top_row + 1, left - 2, 24), source, "#c3cede", 10, 600)
+            p.fillRect(QRectF(left, top_row, rect.width(), 1), QColor("#384451"))
         for low, high, name in () if comparing else REGIONS:
             mid = (x(low) + x(high)) / 2
             tint = accent(fraction(math.sqrt(low * high))).lighter(112)

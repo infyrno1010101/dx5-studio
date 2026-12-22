@@ -6,7 +6,7 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Windows 11 x64
 
-[Download the v1.0.8 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-Windows-x64-Setup.exe.sha256)
+[Download the v1.0.9 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.9/DX5-Studio-v1.0.9-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.9/DX5-Studio-v1.0.9-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
 
@@ -14,16 +14,16 @@ See the [Windows guide](windows/README.md) for storage, removal and build instru
 
 ## Download for Linux
 
-[Download the v1.0.8 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.8.
+[Download the v1.0.9 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.9/DX5-Studio-v1.0.9-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.9.
 
 ```bash
-chmod +x DX5-Studio-v1.0.8-x86_64.AppImage
-./DX5-Studio-v1.0.8-x86_64.AppImage
+chmod +x DX5-Studio-v1.0.9-x86_64.AppImage
+./DX5-Studio-v1.0.9-x86_64.AppImage
 ```
 
 Check the lower-right corner of the main window to confirm which version is running.
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.8-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.9-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source on Linux
 
@@ -56,7 +56,7 @@ The profile details flag preamps outside the preferred −8 to −1 dB range or 
 
 The graph shows the combined EQ gain from 20 Hz to 20 kHz, modeled at 48 kHz before preamp. Hover to read the gain at a frequency. Click to pin that frequency while switching tunings, then click again or press Esc to release it.
 
-Select **Compare** to overlay saved quick tunings on one scale. Original is cyan, V is orange, U is mint and W is violet. The selected curve has a brighter edge and a mesh in 3D. Hover or pin a frequency to read every gain before preamp. Click a name or reading inside the graph to hide that curve. Click its dimmed label to restore it. At least one curve stays visible. If you hide the selected tuning, the first visible curve takes over the mesh and peak reading. This leaves playback and any pinned frequency unchanged. Compare appears when at least two quick or AutoEQ tunings are available and one is selected. Switching between **Compare** and **Bands** only changes the display.
+Select **Compare** to overlay saved quick tunings on one scale. Original is cyan, V is orange, U is mint and W is violet. The selected curve has a brighter edge and a mesh in 3D. Hover or pin a frequency to read every gain before preamp. Click a name or reading inside the graph to hide that curve. Click its dimmed label to restore it. At least one curve stays visible. If you hide the selected tuning, the first visible curve takes over the mesh and peak reading. This leaves playback and any pinned frequency unchanged. Saved Squiglink variants appear on their own reviewer row alongside AutoEQ. Compare appears when at least two quick, AutoEQ or Squiglink tunings are available and one is selected. The graph shows the filter correction before preamp, not the measured IEM response. Switching between **Compare** and **Bands** only changes the display.
 
 The bright front edge gives the gain at each frequency. The mesh behind it adds depth to that same curve. Select **3D** to toggle the mesh without changing the filters or the pinned reading.
 
@@ -121,6 +121,10 @@ Before writing, exit preview, pause playback, lower volume and close other contr
 4. To try a profile before writing, add it to the library and use **Preview on DX5 II**. Return to a stored slot before writing.
 
 Search and saved PEQs work offline. Generating a new fit requires network access. The app reads standard IEM catalogs and L/R files (or the first L1/R1 pair). It excludes separate 5128, earbud and headphone catalogs. Some sites have missing channels, custom file layouts or site-specific calibrations. The generator uses the raw source files without site-specific display compensation, so graphs may differ. If measurements cannot be loaded or validated, try another reviewer. No alternate model is substituted.
+
+**IEM updates** checks the IEMs in your library for new or revised stereo measurements. Use **Check now** or enable **Check daily while DX5 Studio is open**. The first successful check records a baseline. When due, the app checks at startup or within 15 minutes while open. It does not run while closed.
+
+The checker refreshes the public catalogs and fetches matching measurement files from reviewer sites. It uses saved Squiglink links, normalized model names and known aliases. Review the edition, tips and reviewer before using a match. Expand a device, select a result and choose **Review in Squiglink**. Select **Generate PEQ** and **Save tuning** to add a separate correction to that IEM. Use **Compare** to toggle its curve or **More** to select it for playback. Unavailable pairs are retried on the next check. Checks leave your tunings, playback and DAC slots alone. The schedule and measurement history stay on this computer.
 
 The local fitter uses the [AutoEq in-ear target](https://github.com/jaakkopasanen/AutoEq/blob/master/targets/AutoEq%20in-ear.csv), normalizes the mean of the left and right SPL traces at 1 kHz, and fits eight peaks and two shelves. It smooths the upper frequencies, checks the rounded filters at six sample rates, and reserves at least 1 dB of modeled headroom. The chart shows the prediction before preamp. It cannot account for your ear shape, seal or individual unit variation. The AutoEq target uses the [MIT license](assets/AutoEq-LICENSE.txt).
 
