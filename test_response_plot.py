@@ -105,3 +105,45 @@ class PlotTests(unittest.TestCase):
         self.assertFalse(p.compare.isVisible())
         self.assertFalse(p.compare.isChecked())
         self.assertEqual(p.curves, {})
+
+    def test_legend_clicks_only_change_visibility(self):
+        p = self.plot
+        sources = {
+            key: [dict(self.bands[0], gain_db=g)]
+            for key, g in zip(("Original", "V", "U", "W"), (4, 10, -2, -5))
+        }
+        p.set_bands(sources["Original"], sources, "Original")
+        p.pin = 976
+        p.compare.click()
+        area = p.plot_rect().toRect()
+        initial = p.grab(area).toImage()
+
+        def toggle(key):
+            button = p.legend[key]
+            self.assertTrue(button.isVisible())
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+        toggle("Original")
+        toggle("U")
+        self.assertEqual(p.visible_keys, ("V", "W"))
+        self.assertEqual(p.lead, "V")
+        self.assertEqual(p.active_key, "Original")
+        self.assertEqual(p.pin, 976)
+        self.assertNotEqual(initial, p.grab(area).toImage())
+        toggle("W")
+        self.assertFalse(p.legend["V"].isEnabled())
+        self.assertEqual(p.visible_keys, ("V",))
+        p.bands.click()
+        self.assertTrue(all(b.isHidden() for b in p.legend.values()))
+        p.compare.click()
+        for key in ("Original", "U", "W"):
+            toggle(key)
+        self.assertEqual(initial, p.grab(area).toImage())
+        p.resize(900, 350)
+        toggle("V")
+        p.set_bands(sources["V"], sources, "V")
+        self.assertEqual(p.visible_keys, ("Original", "U", "W"))
+        self.assertEqual(p.lead, "Original")
+        self.assertEqual(p.pin, 976)
+        self.assertFalse(p.grab().isNull())
+        self.assertEqual(p.legend["W"].geometry().right() + 1, p.plot_rect().right())

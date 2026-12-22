@@ -83,6 +83,21 @@ def fit(
     return optimize(f, measured, goal, shape != "Balanced")
 
 
+def peak_gain(bands):
+    """Maximum combined boost of rounded filters across supported playback rates."""
+    dense = np.geomspace(10, 20000, 40000)
+    return max(
+        float(
+            np.max(sum(biquad(dense, fc, g, q, kind, rate) for kind, fc, g, q in bands))
+        )
+        for rate in (44100, 48000, 88200, 96000, 176400, 192000)
+    )
+
+
+def recommended_preamp(peak):
+    return min(-1.0, -float(np.ceil(10 * peak)) / 10 - 1)
+
+
 def optimize(f, measured, goal, shaped):
     # Smooth increasingly in the treble where insertion depth shifts peaks.
     delta = goal - measured
@@ -146,10 +161,8 @@ def optimize(f, measured, goal, shaped):
     def response(freq, rate):
         return sum(biquad(freq, fc, g, q, kind, rate) for kind, fc, g, q in bands)
 
-    dense = np.geomspace(10, 20000, 40000)
-    rates = [44100, 48000, 88200, 96000, 176400, 192000]
-    maxima = [float(response(dense, r).max()) for r in rates]
-    pre = min(-1.0, -np.ceil(10 * max(maxima)) / 10 - 1)
+    peak = peak_gain(bands)
+    pre = recommended_preamp(peak)
     curve = response(f, 48000)
     if pre < -12 or not np.all(np.isfinite(curve)):
         raise ValueError("Correction exceeds the DX5 II preamp range.")
@@ -159,5 +172,5 @@ def optimize(f, measured, goal, shaped):
     return (
         "\n".join(lines) + "\n",
         np.c_[f, measured, goal, curve, measured + curve + shift],
-        max(maxima),
+        peak,
     )

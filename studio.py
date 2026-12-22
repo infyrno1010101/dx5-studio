@@ -1068,6 +1068,7 @@ class Studio(QWidget):
         menu = QMenu(self)
         for title, fn in [
             ("Edit profile", self.edit),
+            ("Add AutoEQ tuning…", self.add_autoeq),
             ("Rename tuning…", self.rename_tuning),
             ("Remove tuning", self.remove_tuning),
             ("Choose picture online…", self.find_photo),
@@ -1292,6 +1293,16 @@ class Studio(QWidget):
         for position, key in enumerate(self.tuning_buttons):
             key.setVisible(position in visible)
         self.more_tunings.setVisible(bool(self.extra_menu.actions()))
+        if (
+            active_key is None
+            and variants[selected].get("signature") == "AutoEq"
+            and variants[selected]["text"].strip()
+            and "Original" in comparison
+        ):
+            return {
+                "Original": comparison["Original"],
+                "AutoEQ": profile(variants[selected])["bands_left"],
+            }, "AutoEQ"
         return comparison, active_key
 
     def show_item(self, i):
@@ -1319,14 +1330,23 @@ class Studio(QWidget):
         self.curve.setVisible(bool(p))
         self.scroll.setVisible(bool(p) and not self.curve.expand.isChecked())
         self.empty.setVisible(not p)
+        self.info.setStyleSheet("")
         self.info.setToolTip(self.item.get("source", ""))
         if not p:
             self.info.setText("Uncorrected playback")
             self.controls()
             return
         bands = p["bands_left"]
+        margin, _, warning = tunings.preamp_check(self.view["text"])
+        if warning:
+            self.info.setStyleSheet(f"color:{ACCENT}")
+        self.info.setToolTip(
+            f"Preferred preamp −8 to −1 dB. Modeled headroom {margin:.2f} dB across six sample rates.\n"
+            + (self.item.get("source") or "")
+        )
         self.info.setText(
             f"{tunings.title(self.view)}   •   Preamp  {p['preamp_left']:+.1f} dB      •      {len(bands)} bands      •      L + R"
+            + ("\n" + warning if warning else f"  •  {margin:.2f} dB headroom")
         )
         self.curve.set_bands(bands, comparison, active_key)
         inner = QWidget()
@@ -1899,6 +1919,41 @@ class Studio(QWidget):
             {"name": "", "kind": "IEM", "photo": "icon.svg", "text": ""},
             len(self.items),
         )
+
+    def add_autoeq(self):
+        if not self.item["text"].strip():
+            self.community(True)
+            return
+        dlg = Catalog(self, DATA, self.item["name"])
+        if not dlg.exec():
+            return
+        name, kind, source, url = dlg.choice
+        if kind != self.item["kind"]:
+            QMessageBox.warning(self, "Check model", "Choose the same type of device.")
+            return
+        try:
+            variant = tunings.autoeq_variant(self.item, dlg.text, source, url)
+            margin, _, warning = tunings.preamp_check(variant["text"])
+            pre = parse(variant["text"])["preamp_left"]
+            updated = tunings.append(self.item, variant)
+        except ValueError as e:
+            QMessageBox.warning(self, "AutoEQ", str(e))
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "Save separate tuning?",
+                f"{name} • {source}\nSave as {variant['tuning']} for {self.item['name']}?\n"
+                f"Preamp {pre:.1f} dB • {margin:.2f} dB modeled headroom\n{warning}\n"
+                "Check the exact model and edition. Your current tuning stays selected.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.change(
+                dict(self.item, tunings=updated["tunings"]), self.list.currentRow()
+            )
 
     def community(self, attach=False):
         i = self.list.currentRow() if attach else len(self.items)

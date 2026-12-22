@@ -208,3 +208,25 @@ class TuningTests(unittest.TestCase):
             QTest.keyClicks(w.list, "234")
             self.assertEqual(op.call_count, 2)
             w.close()
+
+    def test_preamp_limits_and_headroom(self):
+        for level in (-8, -1, -8.1, 0, -12):
+            txt = f"Preamp: {level} dB\nFilter 1: OFF PK Fc 200 Hz Gain 12 dB Q 1"
+            margin, target, notice = tunings.preamp_check(txt)
+            self.assertEqual(margin, -level)
+            self.assertEqual(target, -1)
+            self.assertEqual("Outside preferred" in notice, not -8 <= level <= -1)
+        txt = "Preamp: -3 dB\nFilter 1: ON PK Fc 1000 Hz Gain 5 dB Q 1"
+        margin, target, notice = tunings.preamp_check(txt)
+        self.assertLess(margin, 0)
+        self.assertEqual(target, -6)
+        self.assertIn("Low headroom", notice)
+        item = {"text": txt.replace("5 dB", "1 dB")}
+        extra = tunings.autoeq_variant(item, txt, "Demo", "https://example.org/demo")
+        p = parse(extra["text"])
+        self.assertEqual(p["preamp_left"], -6)
+        self.assertEqual(p["bands_left"], parse(txt)["bands_left"])
+        with self.assertRaises(ValueError):
+            tunings.autoeq_variant(tunings.append(item, extra), txt, "Demo", "url")
+        with self.assertRaises(ValueError):
+            tunings.autoeq_variant(item, txt.replace("5 dB", "12 dB"), "Demo", "url")

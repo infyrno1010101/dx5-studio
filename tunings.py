@@ -1,5 +1,8 @@
 """Local tuning variations and opt-in sound targets."""
 
+import re
+from functools import lru_cache
+
 from engine import parse, response
 
 SHAPES = {
@@ -91,3 +94,63 @@ def generate(item, shape, bass, progress, cancelled):
         table,
         peak,
     )
+
+
+@lru_cache(maxsize=128)
+def preamp_check(text):
+    """Check the preferred interval separately from the hard import limits."""
+    from tuning.fitter import peak_gain, recommended_preamp
+
+    profile = parse(text)
+    pre = profile["preamp_left"]
+    bands = [
+        (
+            {"LS": "LSC", "HS": "HSC", "PK": "PK"}[b["type"]],
+            b["freq_hz"],
+            b["gain_db"],
+            b["q"],
+        )
+        for b in profile["bands_left"]
+        if b["enabled"]
+    ]
+    peak = peak_gain(bands) if bands else 0.0
+    target = recommended_preamp(peak)
+    margin = -pre - peak
+    issues = []
+    if not -8 <= pre <= -1:
+        issues.append("Outside preferred −8 to −1 dB")
+    if margin < 1 - 1e-7:
+        issues.append(
+            f"Low headroom • use {target:.1f} dB"
+            if target >= -12
+            else "Low headroom • reduce filter boosts"
+        )
+    return margin, target, " • ".join(issues)
+
+
+def autoeq_variant(item, text, source, url):
+    """Keep the downloaded filters and reserve at least 1 dB of headroom."""
+    profile = parse(text)
+    if any(
+        v["text"].strip() and parse(v["text"])["bands_left"] == profile["bands_left"]
+        for v in variants(item)
+    ):
+        raise ValueError("These filters already exist on this device.")
+    _, target, _ = preamp_check(text)
+    old = profile["preamp_left"]
+    pre = min(old, target)
+    if pre < -12:
+        raise ValueError(
+            "The filters need more than 12 dB of attenuation. Reduce the boosts first."
+        )
+    adjusted = re.sub(
+        r"(?im)^[ \t]*Preamp:[^\n]*", f"Preamp: {pre:.1f} dB", text, count=1
+    )
+    if parse(adjusted)["preamp_left"] != pre:
+        raise ValueError("Could not verify the new preamp.")
+    note = f"# AutoEq {source} | source preamp {old:.1f} dB\n# {url}\n"
+    return {
+        "tuning": unique(item, f"AutoEQ · {source}"[:44]),
+        "signature": "AutoEq",
+        "text": note + adjusted,
+    }

@@ -72,6 +72,13 @@ def smoke_test():
         plot.grab()
         assert list(plot.curves) == ["Original", "V", "U", "W"]
         assert plot.active_key == "Original" and window.pending_preview is None
+        plot.legend["Original"].click()
+        plot.legend["U"].click()
+        assert not plot.grab().isNull() and plot.visible_keys == ("V", "W")
+        assert plot.active_key == "Original" and window.pending_preview is None
+        plot.legend["Original"].click()
+        plot.legend["U"].click()
+        print("Curve visibility passed")
         print("Tuning comparison passed")
         plot.bands.click()
         assert not plot.compare.isChecked()
@@ -84,6 +91,23 @@ def smoke_test():
         plot.expand.click()
         assert window.scroll.isVisible()
         print("Filter response rendering and controls passed")
+        sample = "Preamp: 0 dB\nFilter 1: ON PK Fc 1000 Hz Gain 5 dB Q 1"
+        margin, _, warning = studio.tunings.preamp_check(sample)
+        assert (
+            margin < 0 and "Outside preferred" in warning and "Low headroom" in warning
+        )
+        extra = studio.tunings.autoeq_variant(
+            window.item, sample, "Demo", "https://example.org/demo"
+        )
+        margin, _, warning = studio.tunings.preamp_check(extra["text"])
+        assert margin >= 1 and not warning
+        window.change(studio.tunings.append(window.item, extra), 0)
+        app.processEvents()
+        plot.compare.click()
+        assert not plot.grab().isNull() and plot.visible_keys == ("Original", "AutoEQ")
+        assert plot.active_key == "AutoEQ" and window.item["text"] == text
+        assert window.pending_preview is None
+        print("Preamp and AutoEQ comparison passed")
         transfer = studio.transfer
         example = studio.DATA / "sample.png"
         assert studio.QPixmap(str(studio.ROOT / "icon.svg")).save(str(example))
@@ -96,6 +120,7 @@ def smoke_test():
         assert (dest / "manual-preview").exists()
         assert Path(items[0]["photo"]).read_bytes() == example.read_bytes()
         assert items[0]["text"] == text
+        assert items[0]["tunings"][-1] == extra
         print("Portable library self-test passed")
         window.close()
         print("DX5 Studio self-test passed")
