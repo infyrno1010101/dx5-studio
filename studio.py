@@ -1255,6 +1255,8 @@ class Studio(QWidget):
         # Keep the comparison buttons in a consistent order even after imports.
         positions = {name: i for i, name in enumerate(short, 1)}
         self.extra_menu.clear()
+        comparison = {}
+        active_key = None
         visible = set()
         for idx, variant in enumerate(variants):
             preset = profile(variant)
@@ -1280,12 +1282,17 @@ class Studio(QWidget):
             key = self.tuning_buttons[position]
             key.setProperty("index", idx)
             key.setText(short.get(title, "Original") if idx else "Original")
+            if preset:
+                comparison[key.text()] = preset["bands_left"]
+                if idx == selected:
+                    active_key = key.text()
             key.setAccessibleName(title)
             key.setToolTip(f"{title}{status}   •   Shortcut {position + 1}")
             key.setChecked(idx == selected)
         for position, key in enumerate(self.tuning_buttons):
             key.setVisible(position in visible)
         self.more_tunings.setVisible(bool(self.extra_menu.actions()))
+        return comparison, active_key
 
     def show_item(self, i):
         if i < 0:
@@ -1295,7 +1302,7 @@ class Studio(QWidget):
         self.show_photo()
         self.up.setEnabled(i > 0)
         self.down.setEnabled(i < len(self.items) - 1)
-        self.show_tunings()
+        comparison, active_key = self.show_tunings()
         self.delete_tuning.setEnabled(bool(self.item.get("selected")))
         self.view = tunings.selected(self.item)
         self.profile = p = profile(self.view)
@@ -1321,7 +1328,7 @@ class Studio(QWidget):
         self.info.setText(
             f"{tunings.title(self.view)}   •   Preamp  {p['preamp_left']:+.1f} dB      •      {len(bands)} bands      •      L + R"
         )
-        self.curve.set_bands(bands)
+        self.curve.set_bands(bands, comparison, active_key)
         inner = QWidget()
         inner.setObjectName("inner")
         table = box(inner, True, 7, 1)

@@ -1,12 +1,12 @@
-### New 3D filter response graph
+### Compare Original, V, U and W
 
-The illuminated front edge shows the modeled EQ gain before preamp. A color gradient connects the frequency ranges to the curve and live readout. The mesh behind the curve adds depth to the same response.
+Select **Compare** to see your saved quick tunings on one frequency and gain scale. Original is cyan, V is orange, U is mint and W is violet. The selected curve has a brighter edge and a depth mesh in 3D.
 
-- Select **3D** to switch between the new depth view and a flat graph. Both use the same frequency and dB scales.
-- Hover for a reading or click to pin a frequency while switching tunings. Click again or press Esc to release it.
-- Use **Bands** to see individual filters, or expand the graph for a closer look.
+- Hover or click to pin a frequency and read each curve’s gain before preamp. Press Esc to release the pin.
+- Switch between 3D and flat views, or expand the graph. Select **Bands** to inspect individual filters instead.
+- Compare appears when you have at least two saved quick tunings and one is selected. It uses your existing filters and leaves playback unchanged.
 
-Display changes leave playback and saved filters untouched. Existing v1.0.4 libraries and exports work without conversion.
+With auto-preview on, selecting a tuning with the buttons or keys **1–4** changes playback. Existing libraries and exports need no conversion.
 
 ### Move your library between Windows and Linux
 
@@ -18,20 +18,20 @@ Import replaces the destination library. If it contains devices, the app saves a
 
 ### Windows 11 x64
 
-[Download the installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.5/DX5-Studio-v1.0.5-Windows-x64-Setup.exe) · [SHA-256](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.5/DX5-Studio-v1.0.5-Windows-x64-Setup.exe.sha256)
+[Download the installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.6/DX5-Studio-v1.0.6-Windows-x64-Setup.exe) · [SHA-256](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.6/DX5-Studio-v1.0.6-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run Setup. Python, Qt, USB HID support and the EQ fitter are included. The installer is unsigned, so Windows may show an unknown publisher warning.
 
 ### Linux x86-64
 
-[Download the AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.5/DX5-Studio-v1.0.5-x86_64.AppImage) · [SHA-256](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.5/DX5-Studio-v1.0.5-x86_64.AppImage.sha256)
+[Download the AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.6/DX5-Studio-v1.0.6-x86_64.AppImage) · [SHA-256](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.6/DX5-Studio-v1.0.6-x86_64.AppImage.sha256)
 
 Close the older app, allow the AppImage to run as a program and double-click it. The launcher automatically extracts if FUSE is unavailable. To verify and launch from a terminal, download both files into the same folder and run
 
 ```bash
-sha256sum -c DX5-Studio-v1.0.5-x86_64.AppImage.sha256
-chmod +x DX5-Studio-v1.0.5-x86_64.AppImage
-./DX5-Studio-v1.0.5-x86_64.AppImage
+sha256sum -c DX5-Studio-v1.0.6-x86_64.AppImage.sha256
+chmod +x DX5-Studio-v1.0.6-x86_64.AppImage
+./DX5-Studio-v1.0.6-x86_64.AppImage
 ```
 
 Close other DAC controllers and lower the volume before previewing. If auto-preview is enabled, selecting a tuning can change playback.

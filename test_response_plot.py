@@ -72,3 +72,36 @@ class PlotTests(unittest.TestCase):
         plot.set_bands([])
         self.assertIsNone(plot.cache)
         self.assertFalse(plot.grab().isNull())
+
+    def test_compare_saved_filters(self):
+        p = self.plot
+        sources = {
+            name: [dict(self.bands[0], gain_db=gain)]
+            for name, gain in [("V", 11), ("U", 2), ("W", -5), ("Original", 4)]
+        }
+        p.pin = 999
+        for name, bands in sources.items():
+            p.set_bands(bands, sources, name)
+            self.assertTrue(p.compare.isVisible())
+            if not p.compare.isChecked():
+                p.compare.click()
+            front = p.grab().toImage()
+            self.assertEqual(list(p.curves), ["Original", "V", "U", "W"])
+            for key, filters in sources.items():
+                self.assertEqual(p.curves[key], tuple(response(filters, N)))
+            self.assertIs(p.curves[name], p.values)
+            p.depth.click()
+            self.assertNotEqual(front, p.grab().toImage())
+            p.depth.click()
+            self.assertEqual(p.pin, 999)
+        p.bands.click()
+        self.assertFalse(p.compare.isChecked())
+        p.compare.click()
+        self.assertFalse(p.bands.isChecked())
+        p.set_bands(sources["U"], {"Original": [], "U": sources["U"]}, "U")
+        p.grab()
+        self.assertEqual(list(p.curves), ["Original", "U"])
+        p.set_bands(self.bands)
+        self.assertFalse(p.compare.isVisible())
+        self.assertFalse(p.compare.isChecked())
+        self.assertEqual(p.curves, {})

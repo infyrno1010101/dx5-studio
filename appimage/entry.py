@@ -58,7 +58,23 @@ def smoke_test():
         assert plot.grab(plot.plot_rect().toRect()).toImage() != surface
         plot.depth.click()
         print("3D response display passed")
+        demo_tunings = [
+            {
+                "tuning": shape + "-shaped",
+                "text": f"Preamp: -4 dB\nFilter 1: ON PK Fc 800 Hz Gain {gain} dB Q 1",
+            }
+            for shape, gain in [("W", 3), ("V", -2), ("U", -1)]
+        ]
+        window.change(dict(window.item, tunings=demo_tunings), 0)
+        app.processEvents()
+        assert plot.compare.isVisible()
+        plot.compare.click()
+        plot.grab()
+        assert list(plot.curves) == ["Original", "V", "U", "W"]
+        assert plot.active_key == "Original" and window.pending_preview is None
+        print("Tuning comparison passed")
         plot.bands.click()
+        assert not plot.compare.isChecked()
         plot.expand.click()
         app.processEvents()
         assert not window.scroll.isVisible() and not plot.grab().isNull()

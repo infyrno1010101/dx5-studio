@@ -42,6 +42,7 @@ COLORS = (
 )
 # Frequency colors are shared by the region key, mesh, and probe.
 SPECTRUM = ("#559cff", "#44d9ff", "#50e6ca", "#ffcf78", "#ff954e", "#ff7478")
+TUNING_COLORS = {"Original": "#64dcff", "V": "#ffad55", "U": "#63efaa", "W": "#ee91ff"}
 N = 1801
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -98,7 +99,7 @@ class PlotButton(QPushButton):
         self.setAccessibleName(tip)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(78 if kind == "bands" else 43 if kind == "depth" else 30, 28)
+        self.setFixedSize({"compare": 78, "bands": 78, "depth": 43}.get(kind, 30), 28)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -117,6 +118,8 @@ class PlotButton(QPushButton):
         p.setPen(QPen(QColor(ink), 1.5, cap=Qt.PenCapStyle.RoundCap))
         if self.kind == "depth":
             label(p, QRectF(self.rect()), "3D", ink, 12, 700)
+        elif self.kind == "compare":
+            label(p, QRectF(self.rect()), "Compare", ink, 12, 600)
         elif self.kind == "bands":
             for x, h in enumerate((3, 6, 4, 2)):
                 p.drawLine(11 + x * 4, 14 - h, 11 + x * 4, 14 + h)
@@ -150,9 +153,17 @@ class ResponsePlot(QWidget):
             "depth",
             "Toggle 3D depth. The bright front edge shows the modeled gain.",
         )
+        self.compare = PlotButton(
+            self,
+            "compare",
+            "Compare saved Original, V, U and W at the same frequency without changing playback",
+        )
+        self.compare.hide()
+        self.compare.toggled.connect(lambda on: self.switch_mode(on, self.bands))
+        self.bands.toggled.connect(lambda on: self.switch_mode(on, self.compare))
         self.depth.setChecked(True)
         self.depth.toggled.connect(self.update)
-        self.bands.toggled.connect(self.update)
+
         self.cache = None
 
     def resizeEvent(self, event):
@@ -160,7 +171,25 @@ class ResponsePlot(QWidget):
         self.bands.move(self.width() - 132, 12)
         self.depth.move(self.width() - 183, 12)
 
-    def set_bands(self, bands):
+        self.compare.move(self.width() - 269, 12)
+
+    def switch_mode(self, enabled, other):
+        if enabled:
+            other.setChecked(False)
+        self.update()
+
+    def set_bands(self, bands, comparison=None, active_key=None):
+        self.active_key = active_key
+        self.sources = {
+            name: comparison[name]
+            for name in TUNING_COLORS
+            if comparison and name in comparison
+        }
+        self.curves = {}
+        available = active_key in self.sources and len(self.sources) > 1
+        self.compare.setVisible(available)
+        if not available:
+            self.compare.setChecked(False)
         self.hover = None
         self.values = tuple(response(bands, N))
         self.peak = max(range(N), key=self.values.__getitem__)
@@ -226,7 +255,17 @@ class ResponsePlot(QWidget):
         show = self.bands.isChecked()
         if show and self.layers is None:
             self.layers = [(i, tuple(response([b], N))) for i, b in self.filters]
+        comparing = self.compare.isChecked()
+        if comparing and not self.curves:
+            self.curves = {
+                name: self.values
+                if name == self.active_key
+                else tuple(response(bands, N))
+                for name, bands in self.sources.items()
+            }
         limit = max(map(abs, self.values))
+        if comparing:
+            limit = max(max(map(abs, values)) for values in self.curves.values())
         if show:
             limit = max([limit] + [max(map(abs, values)) for _, values in self.layers])
         bound = max(6, math.ceil((limit + 0.35) / 3) * 3)
@@ -244,7 +283,7 @@ class ResponsePlot(QWidget):
         # Cache the surface at native device resolution. Pointer motion changes
         # only the live readout, guide lines and probe.
         dpr = self.devicePixelRatioF()
-        key = (w, h, dpr, show, self.depth.isChecked())
+        key = (w, h, dpr, show, self.depth.isChecked(), comparing)
         if self.cache is None or self.cache[0] != key:
             pixmap = QPixmap(math.ceil(w * dpr), math.ceil(h * dpr))
             pixmap.setDevicePixelRatio(dpr)
@@ -259,8 +298,13 @@ class ResponsePlot(QWidget):
         tag = (
             "PINNED" if self.pin is not None else "PROBE" if idx is not None else "PEAK"
         )
-        tone = accent(at / (N - 1))
-        compact = w < 645
+        tone = (
+            QColor(TUNING_COLORS[self.active_key])
+            if comparing
+            else accent(at / (N - 1))
+        )
+        controls = 194 if self.compare.isHidden() else 280
+        compact = w - controls < 451
         offset = 15 if compact else 49
         if not compact:
             mark = QPainterPath(QPointF(15, 28))
@@ -285,9 +329,8 @@ class ResponsePlot(QWidget):
             400,
             LEFT,
         )
-        box = QRectF(
-            w - 194 - (210 if compact else 238), 9, 210 if compact else 238, 34
-        )
+        width = min(210 if compact else 238, w - controls - 160)
+        box = QRectF(w - controls - width, 9, width, 34)
         recess = QLinearGradient(box.topLeft(), box.bottomLeft())
         recess.setColorAt(0, QColor("#080e16"))
         recess.setColorAt(1, QColor("#141e29"))
@@ -298,39 +341,54 @@ class ResponsePlot(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(tone)
             p.drawEllipse(QPointF(box.left() + 13, 26), 3, 3)
-        tag_width = 52 if compact else 72
-        label(
-            p,
-            QRectF(
-                box.left() + (0 if compact else 9),
-                9,
-                tag_width - (0 if compact else 9),
-                34,
-            ),
-            tag,
-            "#c2cddb",
-            10,
-            600,
-            CENTER,
-            0.6,
-        )
-        label(
-            p,
-            QRectF(box.left() + tag_width, 9, box.width() - tag_width - 85, 34),
-            db(self.values[at]),
-            tone,
-            12 if compact else 13,
-            700,
-        )
-        p.fillRect(QRectF(box.right() - 85, 18, 1, 16), QColor("#374655"))
-        label(
-            p,
-            QRectF(box.right() - 84, 9, 84, 34),
-            freq_text(frequency(at)),
-            "#eef3fa",
-            12 if compact else 13,
-            600,
-        )
+        if width < 205:
+            label(
+                p,
+                box.adjusted(0, 0, 0, -16),
+                tag + "  " + freq_text(frequency(at)),
+                "#c2cddb",
+                10,
+                600,
+            )
+            label(p, box.adjusted(0, 15, 0, 0), db(self.values[at]), tone, 12, 700)
+        else:
+            tag_width = 52 if compact else 72
+            label(
+                p,
+                QRectF(
+                    box.left() + (0 if compact else 9),
+                    9,
+                    tag_width - (0 if compact else 9),
+                    34,
+                ),
+                tag,
+                "#c2cddb",
+                10,
+                600,
+                CENTER,
+                0.6,
+            )
+            label(
+                p,
+                QRectF(box.left() + tag_width, 9, box.width() - tag_width - 85, 34),
+                db(self.values[at]),
+                tone,
+                12 if compact else 13,
+                700,
+            )
+            p.fillRect(QRectF(box.right() - 85, 18, 1, 16), QColor("#374655"))
+            label(
+                p,
+                QRectF(box.right() - 84, 9, 84, 34),
+                freq_text(frequency(at)),
+                "#eef3fa",
+                12 if compact else 13,
+                600,
+            )
+        if comparing:
+            self.draw_comparison_probe(p, rect, at, y)
+            p.end()
+            return
         if idx is not None or (not show and not self.flat):
             pos = QPointF(left + rect.width() * at / (N - 1), y(self.values[at]))
             if idx is not None:
@@ -353,6 +411,41 @@ class ResponsePlot(QWidget):
             p.drawEllipse(pos, 2.5, 2.5)
         p.end()
 
+    def draw_comparison_probe(self, p, rect, at, y):
+        x = rect.left() + rect.width() * at / (N - 1)
+        p.setPen(QPen(QColor("#9db4ca"), 1, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+        width = rect.width() / len(self.curves)
+        for i, (name, values) in enumerate(self.curves.items()):
+            color = QColor(TUNING_COLORS[name])
+            cell = QRectF(rect.left() + i * width, 52, width, 26)
+            active = name == self.active_key
+            if active:
+                wash = QColor(color)
+                wash.setAlpha(26)
+                p.fillRect(cell, wash)
+                p.fillRect(cell.adjusted(0, 24, 0, 0), color)
+            elif i:
+                p.fillRect(cell.adjusted(0, 6, 1 - width, -6), QColor("#384451"))
+            label(
+                p,
+                cell,
+                name + "   " + db(values[at]),
+                color,
+                11 if width < 145 else 12,
+                700 if active else 600,
+            )
+        for name in sorted(self.curves, key=lambda k: k == self.active_key):
+            pos = QPointF(x, y(self.curves[name][at]))
+            radius = 5 if name == self.active_key else 3.4
+            p.setPen(QPen(QColor("#08111d"), 1.5))
+            p.setBrush(QColor(TUNING_COLORS[name]))
+            p.drawEllipse(pos, radius, radius)
+            if name == self.active_key:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#ffffff"))
+                p.drawEllipse(pos, 2, 2)
+
     def draw_surface(self, p, rect, bound, show):
         left, top = rect.left(), rect.top()
         right, bottom = rect.right(), rect.bottom()
@@ -374,7 +467,8 @@ class ResponsePlot(QWidget):
 
         p.fillRect(QRectF(16, 51, self.width() - 32, 1), QColor("#384451"))
         label(p, QRectF(3, 53, 37, 24), "dB", "#acbbca", 11, 600, RIGHT)
-        for low, high, name in REGIONS:
+        comparing = self.compare.isChecked()
+        for low, high, name in () if comparing else REGIONS:
             mid = (x(low) + x(high)) / 2
             tint = accent(fraction(math.sqrt(low * high))).lighter(112)
             label(p, QRectF(mid - 45, 53, 90, 24), name, tint, 10, 600, CENTER, 1)
@@ -424,6 +518,30 @@ class ResponsePlot(QWidget):
             label(p, QRectF(x(f) - 22, bottom + 6, 44, 22), text, "#bbc9da", 12)
         p.save()
         p.setClipRect(rect.adjusted(-1, -0.5, 1, 1))
+        if comparing:
+            # Draw the projection first so every front edge stays readable.
+            paths = {name: trace(values) for name, values in self.curves.items()}
+            if depth and not self.flat:
+                self.draw_mesh(
+                    p,
+                    rect,
+                    paths[self.active_key],
+                    y,
+                    False,
+                    TUNING_COLORS[self.active_key],
+                )
+            for name in sorted(paths, key=lambda k: k == self.active_key):
+                active = name == self.active_key
+                color = QColor(TUNING_COLORS[name])
+                color.setAlpha(42 if active else 24)
+                p.strokePath(paths[name], QPen(color, 7 if active else 5))
+                p.strokePath(
+                    paths[name], QPen(QColor("#aa07101b"), 4 if active else 3.3)
+                )
+                color.setAlpha(255)
+                p.strokePath(paths[name], QPen(color, 2.8 if active else 1.9))
+            p.restore()
+            return
         path = trace(self.values)
         area = QPainterPath(path)
         area.lineTo(right, zero)
@@ -446,8 +564,16 @@ class ResponsePlot(QWidget):
         if show:
             self.draw_markers(p, rect, zero, bound)
 
-    def draw_mesh(self, p, rect, path, y, show):
+    def draw_mesh(self, p, rect, path, y, show, tint=None):
         """A decorative rear projection of the response. The front stays true to scale."""
+
+        def brush(alpha):
+            if not tint:
+                return spectrum(rect, alpha)
+            color = QColor(tint)
+            color.setAlpha(alpha)
+            return QBrush(color)
+
         p.save()
         p.setOpacity(0.39 if show else 1)
         depth = min(52, rect.height() * 0.14)
@@ -469,14 +595,12 @@ class ResponsePlot(QWidget):
         sheet = QPainterPath(path)
         sheet.connectPath(back.toReversed())
         sheet.closeSubpath()
-        p.fillPath(sheet, spectrum(rect, 46))
+        p.fillPath(sheet, brush(46))
         count = max(4, round(depth / 4))
         for i in range(count, 0, -1):
             t = i / count
-            p.strokePath(
-                project(t).map(path), QPen(spectrum(rect, round(125 - 87 * t)), 0.95)
-            )
-        p.setPen(QPen(spectrum(rect, 72), 0.8))
+            p.strokePath(project(t).map(path), QPen(brush(round(125 - 87 * t)), 0.95))
+        p.setPen(QPen(brush(72), 0.8))
         for j in range(0, N, max(1, round(7 * (N - 1) / rect.width()))):
             pos = QPointF(rect.left() + rect.width() * j / (N - 1), y(self.values[j]))
             p.drawLine(pos, rear.map(pos))
@@ -495,7 +619,7 @@ class ResponsePlot(QWidget):
             u = t * (N - 1)
             j = int(u)
             edge = y(self.values[j] + (u - j) * (self.values[j + 1] - self.values[j]))
-            color = accent(t)
+            color = QColor(tint) if tint else accent(t)
             fade = QLinearGradient(0, edge, 0, edge + falloff)
             for stop, alpha in ((0, 97), (0.13, 61), (0.41, 27), (0.72, 10), (1, 0)):
                 color.setAlpha(alpha)
