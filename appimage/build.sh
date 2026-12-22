@@ -39,7 +39,7 @@ for dist in metadata.distributions():
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(dist.locate_file(f), path)
 PY
-mksquashfs "$app" "$work/filesystem" -all-root -comp xz -b 1M -no-progress
+mksquashfs "$app" "$work/filesystem" -all-root -comp zstd -Xcompression-level 15 -b 1M -no-progress
 cat "$work/runtime" "$work/filesystem" > "$work/$image"
 chmod +x "$work/$image"
 mv "$work/$image" dist/
