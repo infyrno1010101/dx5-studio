@@ -12,13 +12,10 @@ from dx5ii.constants import BAND_TYPE_IDS
 from dx5ii.peq import presets_equal, read_preset_blocks
 from dx5ii.preview import preview_state
 
+from app_paths import data_dir
 from engine import read
 
-BACKUPS = (
-    Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share"))
-    / "dx5-studio"
-    / "backups"
-)
+BACKUPS = data_dir() / "backups"
 ORIGINAL = BACKUPS / "original.json"
 
 

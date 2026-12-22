@@ -11,7 +11,7 @@ Include what you expected, what happened and the smallest steps to reproduce.
 ## Environment
 
 - DX5 Studio commit or release
-- Linux distribution, desktop, Python and PyQt6 versions
+- Operating system and version, DX5 Studio version and installation method
 - DAC firmware and connection, if applicable
 - Mode (offline, preview or saved slot)
 

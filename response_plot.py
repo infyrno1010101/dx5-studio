@@ -6,6 +6,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QPushButton, QWidget
 
+from app_paths import FONT
 from engine import response
 
 TICKS = (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000)
@@ -51,7 +52,7 @@ def db(value):
 
 
 def label(p, rect, text, color, size=11, weight=500, align=CENTER, spacing=0):
-    font = QFont("Noto Sans")
+    font = QFont(FONT)
     font.setPixelSize(size)
     font.setWeight(QFont.Weight(weight))
     font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)

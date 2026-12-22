@@ -67,7 +67,11 @@ class Catalog(QDialog):
         self.search.selectAll()
 
     def load(self):
-        self.rows = list(entries(self.cache.read_text())) if self.cache.exists() else []
+        self.rows = (
+            list(entries(self.cache.read_text(encoding="utf-8")))
+            if self.cache.exists()
+            else []
+        )
         self.keys = [normalize(name + source) for name, _, source, _ in self.rows]
         self.filter()
 
@@ -120,7 +124,7 @@ class Catalog(QDialog):
                 if sum(1 for _ in entries(text)) < 1000:
                     raise ValueError("Unexpected AutoEq index format.")
                 tmp = self.cache.with_suffix(".tmp")
-                tmp.write_text(text)
+                tmp.write_text(text, encoding="utf-8")
                 tmp.replace(self.cache)
                 self.load()
             else:

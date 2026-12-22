@@ -1,8 +1,16 @@
 # DX5 Studio
 
-**A Linux desktop app for managing parametric EQ on the Topping DX5 II.** Keep a local library of IEMs and headphones, compare tunings while music plays, and choose which profiles occupy the DAC’s ten slots.
+**A Windows and Linux desktop app for managing parametric EQ on the Topping DX5 II.** Keep a local library of IEMs and headphones, compare tunings while music plays, and choose which profiles occupy the DAC’s ten slots.
 
 New installations start with an empty library. No personal device list, EQ settings, photos, DAC snapshots or reviewer measurements are distributed.
+
+## Download for Windows 11 x64
+
+[Download the v1.0.3 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-x64-Setup.exe.sha256)
+
+Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
+
+See the [Windows guide](windows/README.md) for storage, removal and build instructions. For the original Windows build use the [Windows source ZIP](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-source.zip). The v1.0.3 tag predates the Windows port.
 
 ## Download for Linux
 
@@ -17,7 +25,7 @@ Check the lower-right corner of the main window to confirm which version is runn
 
 On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.3-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
-## Install from source
+## Install from source on Linux
 
 Use Linux with Python 3.11 or newer, pip, venv and a Qt-compatible desktop. Clone or extract this repository into a permanent directory. From that directory run the following as your normal user.
 
@@ -59,7 +67,7 @@ Use **Bands** to see how each active filter contributes to the curve. The expand
 - Lower your volume first. Select a photo to inspect the filters. **Switch to profile** selects a saved preset with matching filters and preamps and enables PEQ. **Switch slot** also works with the factory presets.
 - **Preview on DX5 II** uses the device’s temporary audition mode for unmatched profiles. Close other DAC controllers first. Avoid changing DAC settings during a transfer. The app checks preview mode before sending filters and checks its identifier afterward. The protocol does not verify individual preview bands. A failed write may leave a partial preview. Select a saved slot to exit preview, including before quitting if desired. Closing the app leaves playback alone.
 - **PEQ** toggles correction. **Refresh** rereads the device after external changes or reconnection. **Manage slots → Export all slots** saves the last device read as JSON. Refresh first if settings changed elsewhere.
-- **Manage** lets you edit, duplicate, remove, export, or change pictures locally. **Import TXT** accepts stereo APO with a preamp from −12 to 0 dB and up to ten PK, LS/LSC or HS/HSC filters. Saved changes go into the XDG data directory (normally ~/.local/share/dx5-studio). The original files stay intact. The curve uses a 48 kHz biquad model before preamp.
+- **Manage** lets you edit, duplicate, remove, export, or change pictures locally. **Import TXT** accepts stereo APO with a preamp from −12 to 0 dB and up to ten PK, LS/LSC or HS/HSC filters. Saved changes go into `%LOCALAPPDATA%\DX5 Studio` on Windows and the XDG data directory (normally `~/.local/share/dx5-studio`) on Linux. The original files stay intact. The curve uses a 48 kHz biquad model before preamp.
 
 USB backend [dx5ii-cli 0.1.1](https://pypi.org/project/dx5ii-cli/0.1.1/) is an unofficial implementation targeting firmware 2.58. Slot replacement and readback were verified here on 2.63. This project uses private preview helpers pinned to that version. Product photos are downloaded locally. A fresh checkout displays the app icon until you choose a picture.
 
@@ -85,7 +93,7 @@ The signatures are custom targets. The app fits ten filters using the device’s
 
 Select **Manage slots**, choose the destination on the left and the source on the right. Local library includes configured devices only. Names must be unique and fit in 14 UTF-8 bytes. To restore an individual slot, choose **Open JSON backup…** and select your exported backup or a snapshot from the local backups directory. The optional **Original backup** entry is available only on installations with a user-provided snapshot named `original.json` in the backups directory. Restore uses decoded settings, not raw firmware data. Replacing an entry in the local library alone does not write to the DAC.
 
-Before writing, exit preview, pause playback, lower volume and close other controllers. The app rereads the device, checks the destination, saves a timestamped snapshot in ~/.local/share/dx5-studio/backups, temporarily mutes the DAC and selects the destination. It verifies the saved filters and name, then returns to the prior slot and mute state. Editing the active slot changes its sound. Avoid unplugging or using the remote during this process. If verification fails during programming, the app attempts rollback. After an interrupted write, check mute, refresh and restore the affected slot from the last good backup as needed.
+Before writing, exit preview, pause playback, lower volume and close other controllers. The app rereads the device, checks the destination, saves a timestamped snapshot in the data folder’s `backups` directory, temporarily mutes the DAC and selects the destination. It verifies the saved filters and name, then returns to the prior slot and mute state. Editing the active slot changes its sound. Avoid unplugging or using the remote during this process. If verification fails during programming, the app attempts rollback. After an interrupted write, check mute, refresh and restore the affected slot from the last good backup as needed.
 
 ## Squiglink measurements
 
@@ -102,7 +110,7 @@ The local fitter uses the [AutoEq in-ear target](https://github.com/jaakkopasane
 
 Adding a profile from Squiglink or AutoEq looks up a picture in the background. The app uses the original catalog model even if you change the library name. It keeps pictures already assigned to devices and first checks cached pictures. Hover over the picture for source information.
 
-When a lookup is needed, the app sends the model query to public audio storefronts using [Shopify predictive search](https://shopify.dev/docs/api/ajax/reference/predictive-search). It tries Headphone Zone, Headphones.com, HiFiGo, ShenzhenAudio and Linsoul, with Sony World first for Sony models. It downloads matching images from Shopify's CDN and stores PNG files under ~/.local/share/dx5-studio/pictures. No PEQ values, device settings or library files are uploaded.
+When a lookup is needed, the app sends the model query to public audio storefronts using [Shopify predictive search](https://shopify.dev/docs/api/ajax/reference/predictive-search). It tries Headphone Zone, Headphones.com, HiFiGo, ShenzhenAudio and Linsoul, with Sony World first for Sony models. It downloads matching images from Shopify's CDN and stores PNG files in the data folder’s `pictures` directory. No PEQ values, device settings or library files are uploaded.
 
 The product matcher skips accessories and uncertain model names. A match can still have a different color or revision. Use **Manage → Choose picture online…** to retry with a more precise model name, or **Manage → Choose local picture…** to choose a local image. A failed lookup leaves the profile usable and never changes the DAC. Manual devices and TXT imports can use the same menu.
 

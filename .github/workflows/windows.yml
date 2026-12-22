@@ -1,0 +1,61 @@
+name: Windows checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify published Windows installer
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $name = "DX5-Studio-$version-Windows-x64-Setup.exe"
+          $pin = "windows/checksums/$name.sha256"
+          if (!(Test-Path $pin)) {
+            Write-Host "No released Windows installer pinned for $version"
+            exit 0
+          }
+          $url = "https://github.com/${{ github.repository }}/releases/download/$version/$name"
+          $file = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest $url -OutFile $file
+          $expected = ((Get-Content $pin -Raw) -split '\s+')[0]
+          if ((Get-FileHash $file).Hash -ne $expected) { throw "Installer SHA-256 mismatch" }
+          function Run-Checked($path, $arg) {
+            $proc = Start-Process -FilePath $path -ArgumentList $arg -PassThru -Wait
+            if ($proc.ExitCode -ne 0) { throw "$path exited with $($proc.ExitCode)" }
+          }
+          $root = "$env:LOCALAPPDATA\Programs\DX5 Studio"
+          $data = "$env:LOCALAPPDATA\DX5 Studio"
+          if ((Test-Path $root) -or (Test-Path $data)) { throw "Expected a clean runner" }
+          New-Item -ItemType Directory -Path $data | Out-Null
+          Set-Content "$data\library.json" '[]'
+          Set-Content "$data\manual-preview" 'test'
+          Run-Checked $file '/S'
+          $exe = "$root\app\DX5 Studio.exe"
+          if ((Get-Content "$root\app\VERSION" -Raw).Trim() -ne $version) { throw "Wrong version" }
+          foreach ($folder in 'Programs','DesktopDirectory') {
+            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'DX5 Studio.lnk'
+            if (!(Test-Path $link)) { throw "Missing shortcut $link" }
+          }
+          Run-Checked $exe '--self-test'
+          Run-Checked "$root\Uninstall.exe" '/S'
+          if (Test-Path $exe) { throw "Uninstall failed" }
+          if ((Get-Content "$data\library.json") -ne '[]' -or (Get-Content "$data\manual-preview") -ne 'test') {
+            throw "User data changed"
+          }
+          Write-Host "$version installer, shortcuts, self-test and uninstall passed"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --only-binary=:all: -r windows/requirements.txt
+      - run: python -m pip check
+      - run: python -m unittest -v

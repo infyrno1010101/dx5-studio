@@ -1,6 +1,5 @@
 import json
 import math
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -53,11 +52,12 @@ import squig
 import storage
 import tonality
 import tunings
+from app_paths import FONT, data_dir
 from community import Catalog, normalize
 from engine import ROOT, match, operate, parse, signature
 from response_plot import ResponsePlot
 
-DATA = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "dx5-studio"
+DATA = data_dir()
 ACCENT = "#ffad65"
 MUTED = "#a2a9b4"
 GREEN = "#75dfb6"
@@ -81,7 +81,7 @@ QComboBox QAbstractItemView {background:#252a30;selection-background-color:#5841
 QScrollBar:vertical {background:#1c2025;width:9px}
 QScrollBar::handle:vertical {background:#444b53;border-radius:4px;min-height:18px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
-"""
+""".replace("Noto Sans", FONT)
 
 
 def box(parent=None, vertical=False, pad=0, gap=10):
@@ -385,7 +385,7 @@ class Comparison(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setFont(QFont("Noto Sans", 9))
+        p.setFont(QFont(FONT, 9))
         width, h = self.width() - 60, self.height() - 42
         if self.table is None:
             p.setPen(QColor(MUTED))
@@ -1489,7 +1489,7 @@ class Studio(QWidget):
                     or storage.BACKUPS.resolve() in Path(path).resolve().parents
                 ):
                     raise OSError("Choose a location outside the automatic backups.")
-                Path(path).write_text(text)
+                Path(path).write_text(text, encoding="utf-8")
             except OSError as e:
                 QMessageBox.warning(self, "Save failed", str(e))
 
