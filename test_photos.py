@@ -172,13 +172,21 @@ class PhotoTests(unittest.TestCase):
             self.assertIsNone(dlg.choice)
             self.assertFalse((self.data / "pictures").exists())
 
-            def choose():
-                active = self.app.activeModalWidget()
-                active.grid.setCurrentRow(2)
-                active.use.click()
+            def choose(dialog):
+                dialog.open()
+                # Cached catalog, product and image replies each queue a Qt event.
+                for _ in range(10):
+                    self.app.processEvents()
+                    if dialog.grid.count() == 3:
+                        break
+                self.assertEqual(dialog.grid.count(), 3)
+                dialog.grid.setCurrentRow(2)
+                self.assertTrue(dialog.use.isEnabled())
+                dialog.use.click()
+                return dialog.result()
 
-            studio.QTimer.singleShot(30, choose)
-            w.find_photo()
+            with patch.object(studio.PictureChooser, "exec", choose):
+                w.find_photo()
             self.assertTrue(Path(w.item["photo"]).is_file())
             self.assertEqual(w.item["text"], old["text"])
             self.assertEqual(
