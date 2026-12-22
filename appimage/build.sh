@@ -14,6 +14,7 @@ echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $work/ru
 python -m PyInstaller --clean --noconfirm --onedir --name dx5-studio \
   --paths . --distpath "$work/dist" --workpath "$work/build" --specpath "$work" \
   --add-data "$PWD/icon.svg:." --add-data "$PWD/assets/AutoEq-in-ear.csv:assets" \
+  --collect-submodules scipy._external.array_api_compat.numpy \
   --hidden-import PyQt6.QtSvg --hidden-import hid appimage/entry.py
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/dx5-studio"
 mv "$work/dist/dx5-studio" "$app/usr/lib"
