@@ -1,0 +1,1950 @@
+import json
+import math
+import os
+import sys
+import uuid
+from pathlib import Path
+
+from PyQt6.QtCore import (
+    QLockFile,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QThread,
+    QTimer,
+    pyqtSignal,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+import photos
+import squig
+import storage
+import tonality
+import tunings
+from community import Catalog, normalize
+from engine import ROOT, match, operate, parse, response, signature
+
+DATA = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "dx5-studio"
+ACCENT = "#ffad65"
+MUTED = "#a2a9b4"
+GREEN = "#75dfb6"
+STYLE = """
+QWidget {color:#f3f4f6;background:#131619;font:14px "Noto Sans"}
+QLabel {background:transparent}
+QFrame#surface,QListWidget,QScrollArea,QWidget#inner {background:#1c2025;border:none;border-radius:14px}
+QListWidget {outline:none;padding:5px}
+QListWidget::item {border:1px solid transparent;border-radius:10px;margin:2px}
+QListWidget::item:hover {background:#292f36}
+QListWidget::item:selected {border-color:#cb8952;background:#362c24}
+QPushButton,QComboBox,QLineEdit,QPlainTextEdit,QMenu {background:#292e35;border:1px solid #383e47;border-radius:8px;padding:8px 13px}
+QPushButton:hover,QMenu::item:selected {background:#41474f}
+QPushButton:disabled {color:#929ba6;background:#24292f;border-color:#30353a}
+QPushButton#tuning {padding:8px 9px;font-weight:bold;min-width:18px}
+QPushButton#tuning:checked {background:#ffad65;color:#18191c;border-color:#ffad65}
+QPushButton#apply:enabled {background:#ffad65;color:#18191c;font-weight:bold;border:none;padding:11px 22px}
+QPushButton#apply:hover:enabled {background:#ffc18a}
+QMenu::item {padding:7px 14px}
+QComboBox QAbstractItemView {background:#252a30;selection-background-color:#58412f}
+QScrollBar:vertical {background:#1c2025;width:9px}
+QScrollBar::handle:vertical {background:#444b53;border-radius:4px;min-height:18px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+"""
+
+
+def box(parent=None, vertical=False, pad=0, gap=10):
+    layout = (QVBoxLayout if vertical else QHBoxLayout)(parent)
+    layout.setContentsMargins(pad, pad, pad, pad)
+    layout.setSpacing(gap)
+    return layout
+
+
+def label(text, size=14, color=MUTED, bold=False):
+    w = QLabel(text)
+    w.setTextFormat(Qt.TextFormat.PlainText)
+    w.setStyleSheet(
+        f"font-size:{size}px;color:{color};font-weight:{650 if bold else 400}"
+    )
+    return w
+
+
+def button(text, fn=None):
+    w = QPushButton(text)
+    if fn:
+        w.clicked.connect(fn)
+    w.setCursor(Qt.CursorShape.PointingHandCursor)
+    return w
+
+
+def picture(path, n):
+    raw = QPixmap(str(path))
+    if raw.isNull():
+        raw = QPixmap(str(ROOT / "icon.svg"))
+    scaled = raw.scaled(
+        n,
+        n,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    out = QPixmap(n, n)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(0, 0, n, n), n / 7, n / 7)
+    painter.setClipPath(clip)
+    painter.drawPixmap((n - scaled.width()) // 2, (n - scaled.height()) // 2, scaled)
+    painter.end()
+    return out
+
+
+class Curve(QWidget):
+    values = ()
+
+    def paintEvent(self, event):
+        if not self.values:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setFont(QFont("Noto Sans", 9))
+        width, h = self.width() - 68, self.height() - 44
+        bound = max(6, math.ceil(max(map(abs, self.values)) / 2) * 2)
+        for i in range(5):
+            y = 12 + i * h / 4
+            p.setPen(QColor("#464d55" if i == 2 else "#30363d"))
+            p.drawLine(43, int(y), 43 + width, int(y))
+            p.setPen(QColor(MUTED))
+            p.drawText(
+                QRectF(0, y - 10, 33, 20),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{bound - i * bound / 2:g}",
+            )
+        for f, t in zip(
+            [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000],
+            ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"],
+        ):
+            x = 43 + width * math.log(f / 20, 1000)
+            p.setPen(QColor("#30363d"))
+            p.drawLine(int(x), 12, int(x), 12 + h)
+            p.setPen(QColor(MUTED))
+            p.drawText(QRectF(x - 20, h + 19, 40, 20), Qt.AlignmentFlag.AlignCenter, t)
+        path = QPainterPath()
+        for i, value in enumerate(self.values):
+            point = QPointF(
+                43 + width * i / (len(self.values) - 1),
+                12 + h * (1 - value / bound) / 2,
+            )
+            (path.lineTo if i else path.moveTo)(point)
+        p.setPen(QPen(QColor(ACCENT), 2.6))
+        p.drawPath(path)
+        path.lineTo(43 + width, h + 12)
+        path.lineTo(43, h + 12)
+        gradient = QLinearGradient(0, 8, 0, h + 15)
+        gradient.setColorAt(0, QColor(255, 155, 70, 90))
+        gradient.setColorAt(1, QColor(255, 155, 70, 0))
+        p.fillPath(path, gradient)
+
+
+class Worker(QThread):
+    def run(self):
+        try:
+            self.result = (
+                storage.save(self.job[1])
+                if self.job[0] == "save"
+                else operate(*self.job)
+            )
+        except Exception as e:  # noqa: BLE001 - report backend errors across the Qt thread boundary
+            self.result = str(e) or type(e).__name__
+
+
+def load_library(path):
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def profile(item):
+    return parse(item["text"]) if item["text"].strip() else None
+
+
+class SlotManager(QDialog):
+    def __init__(self, studio):
+        super().__init__(studio)
+        self.studio = studio
+        self.state = studio.state
+        self.setWindowTitle("Manage DX5 II slots")
+        self.resize(855, 555)
+        layout = box(self, True, 20, 14)
+        header = box()
+        layout.addLayout(header)
+        header.addWidget(label("Device memory", 21, "white", True))
+        header.addStretch()
+        header.addWidget(button("Export all slots", studio.save_slots))
+        main = box(gap=20)
+        layout.addLayout(main, 1)
+        self.dest = QListWidget()
+        main.addWidget(self.dest, 1)
+        library = []
+        self.selected_source = -1
+        for device in studio.items:
+            for j, x in enumerate(tunings.variants(device)):
+                if not profile(x):
+                    continue
+                if device is studio.item and j == device.get("selected", 0):
+                    self.selected_source = len(library)
+                name = x["name"]
+                if device.get("tunings") or x.get("signature"):
+                    name += " · " + tunings.title(x)
+                library.append((name, profile(x)))
+        for x in self.state["presets"]:
+            active = x["index"] == self.state["stored_index"]
+            name = next(
+                (n for n, p in library if storage.same(x, dict(p, name=x["name"]))),
+                x["name"],
+            )
+            entry = QListWidgetItem(
+                f"  {x['index'] + 1:02}    {name}" + ("   ●" if active else "")
+            )
+            entry.setToolTip(f"Device name  ·  {x['name']}")
+            entry.setSizeHint(QSize(315, 40))
+            if active:
+                entry.setForeground(QColor(GREEN))
+            self.dest.addItem(entry)
+        right = box(vertical=True, gap=9)
+        main.addLayout(right, 1)
+        self.current = label("", 17, ACCENT, True)
+        right.addWidget(self.current)
+        self.description = label("", 13)
+        right.addWidget(self.description)
+        right.addSpacing(8)
+        right.addWidget(label("REPLACEMENT SOURCE", 12, MUTED, True))
+        self.source = QComboBox()
+        self.source.addItems(["Local library", "Original backup", "Open JSON backup…"])
+        self.source.model().item(1).setEnabled(storage.ORIGINAL.is_file())
+        right.addWidget(self.source)
+        self.choice = QComboBox()
+        right.addWidget(self.choice)
+        self.file = label("", 12)
+        self.file.setWordWrap(True)
+        right.addWidget(self.file)
+        right.addWidget(label("DEVICE NAME   /   14 BYTES MAX", 12, MUTED, True))
+        self.name = QLineEdit()
+        right.addWidget(self.name)
+        self.info = label("", 13)
+        right.addWidget(self.info)
+        right.addStretch()
+        self.write = button("Replace slot", self.confirm)
+        self.write.setObjectName("apply")
+        right.addWidget(self.write)
+        self.library = library
+        self.dest.currentRowChanged.connect(self.destination)
+        self.source.activated.connect(self.load)
+        self.choice.currentIndexChanged.connect(self.changed)
+        self.name.textChanged.connect(self.check)
+        self.load(0)
+        if studio.slot:
+            self.dest.setCurrentRow(studio.slot["index"])
+        else:
+            self.current.setText("Choose a destination slot")
+            self.description.setText("Select a slot on the left to replace it.")
+        warning = label(
+            "Pause audio and close other DAC controllers. Each write backs up all slots, mutes the DAC and verifies the result.",
+            13,
+        )
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+
+    def destination(self):
+        p = self.state["presets"][self.dest.currentRow()]
+        self.current.setText(f"Slot {p['index'] + 1:02}    /    {p['name']}")
+        self.description.setText(self.summary(p))
+        if (
+            self.source.currentIndex() != 0
+            and self.dest.currentRow() < self.choice.count()
+        ):
+            self.choice.setCurrentIndex(self.dest.currentRow())
+        self.check()
+
+    @staticmethod
+    def summary(p):
+        return (
+            f"L / R preamp    {p['preamp_left']:+.1f}  /  {p['preamp_right']:+.1f} dB"
+        )
+
+    def load(self, mode):
+        rows = self.library
+        selected = self.selected_source
+        self.file.setText("Only devices with PEQ are listed.")
+        if mode:
+            path = (
+                storage.ORIGINAL
+                if mode == 1
+                else QFileDialog.getOpenFileName(
+                    self,
+                    "Select a DX5 Studio backup",
+                    str(storage.BACKUPS),
+                    "Backups (*.json)",
+                )[0]
+            )
+            if not path:
+                self.source.setCurrentIndex(0)
+                self.load(0)
+                return
+            try:
+                rows = [(x["name"], x) for x in storage.load_backup(path)]
+            except (ValueError, OSError, RuntimeError) as exc:
+                QMessageBox.warning(self, "Cannot open backup", str(exc))
+                self.source.setCurrentIndex(0)
+                self.load(0)
+                return
+            self.file.setText(Path(path).name)
+        self.choice.blockSignals(True)
+        self.choice.clear()
+        for i, (name, p) in enumerate(rows):
+            existing = None if mode else match(p, self.state["presets"])
+            suggested = storage.slot_name(name)
+            if not mode and " · " in name:
+                model, tuning = name.rsplit(" · ", 1)
+                short = tuning.replace("-shaped", "")[:6]
+                clean = model.split("  ·  ")[0].removesuffix(" Analog")
+                token = clean.split()[-1]
+                if len(token) < 4:
+                    token = clean
+                suggested = storage.slot_name(
+                    token.encode()[: max(1, 13 - len(short.encode()))]
+                    .decode(errors="ignore")
+                    .rstrip()
+                    + " "
+                    + short
+                )
+            self.choice.addItem(
+                (f"{i + 1:02}    " if mode else "") + name,
+                dict(p, name=existing["name"] if existing else suggested),
+            )
+        if mode:
+            self.choice.setCurrentIndex(self.dest.currentRow())
+        else:
+            self.choice.setCurrentIndex(selected)
+        self.choice.blockSignals(False)
+        self.changed()
+
+    def changed(self):
+        p = self.choice.currentData()
+        self.name.setText(p["name"] if p else "")
+        self.check()
+
+    def check(self):
+        p = self.choice.currentData()
+        i = self.dest.currentRow()
+        n = self.name.text().strip()
+        reason = ""
+        if self.state["preview"]:
+            reason = "Switch to a saved slot to exit preview first."
+        elif not p or i < 0:
+            reason = "Choose a destination and a profile."
+        elif not n or not n.isprintable() or n != storage.slot_name(n):
+            reason = "Enter a name up to 14 UTF-8 bytes."
+        elif storage.same(self.state["presets"][i], dict(p, name=n)):
+            reason = "Already saved in this slot."
+        elif any(
+            x["index"] != i and x["name"].casefold() == n.casefold()
+            for x in self.state["presets"]
+        ):
+            reason = "That name is used by another slot."
+        self.info.setText(reason or self.summary(p))
+        self.write.setEnabled(not reason)
+        if i < 0:
+            self.write.setText("Choose a destination")
+            return
+        self.write.setText(
+            ("Restore to" if self.source.currentIndex() else "Replace")
+            + " slot "
+            + f"{i + 1:02}"
+        )
+
+    def confirm(self):
+        i = self.dest.currentRow()
+        old = self.state["presets"][i]
+        new = dict(self.choice.currentData(), name=self.name.text().strip())
+        warning = (
+            " This changes the currently selected correction."
+            if i == self.state["stored_index"]
+            else ""
+        )
+        if (
+            QMessageBox.question(
+                self,
+                "Write to DX5 II",
+                f"Replace slot {i + 1} ({old['name']}) with {new['name']}?{warning}\n\nThe DAC will briefly mute. Leave it connected until verification finishes.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.accept()
+            self.studio.start("save", (old, new))
+
+
+class SquigTask(QThread):
+    progress = pyqtSignal(str)
+
+    def run(self):
+        try:
+            fn, *args = self.job
+            self.result = fn(*args, self.progress.emit, self.isInterruptionRequested)
+        except Exception as exc:  # noqa: BLE001 - report background errors to the dialog
+            self.result = str(exc) or type(exc).__name__
+
+
+class Comparison(QWidget):
+    table = None
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setFont(QFont("Noto Sans", 9))
+        width, h = self.width() - 60, self.height() - 42
+        if self.table is None:
+            p.setPen(QColor(MUTED))
+            p.drawText(
+                self.rect(),
+                Qt.AlignmentFlag.AlignCenter,
+                "Generate a PEQ to compare the curves",
+            )
+            return
+        limit = max(10, math.ceil(abs(self.table[:, [1, 2, 4]]).max() / 5) * 5)
+        for i in range(5):
+            y = 12 + i * h / 4
+            p.setPen(QColor("#394047"))
+            p.drawLine(35, int(y), 35 + width, int(y))
+            p.setPen(QColor(MUTED))
+            p.drawText(
+                QRectF(0, y - 10, 31, 20),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{limit - i * limit / 2:g}",
+            )
+        for f, t in [
+            (20, "20"),
+            (100, "100"),
+            (500, "500"),
+            (1000, "1k"),
+            (5000, "5k"),
+            (16000, "16k"),
+        ]:
+            x = 35 + width * math.log(f / 20, 800)
+            p.setPen(QColor(MUTED))
+            p.drawText(QRectF(x - 22, h + 18, 44, 20), Qt.AlignmentFlag.AlignCenter, t)
+        for col, color in [(1, MUTED), (2, GREEN), (4, ACCENT)]:
+            path = QPainterPath()
+            for j, val in enumerate(self.table[:, col]):
+                point = QPointF(
+                    35 + width * j / (len(self.table) - 1),
+                    12 + h * (1 - val / limit) / 2,
+                )
+                (path.lineTo if j else path.moveTo)(point)
+            pen = QPen(QColor(color), 2)
+            if col == 2:
+                pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawPath(path)
+
+
+class SquigDialog(QDialog):
+    def __init__(self, studio, device=None):
+        super().__init__(studio)
+        self.device = device
+        self.setWindowTitle(
+            "New tuning" if device else "Squiglink  •  IEM measurements"
+        )
+        self.resize(725 if device else 1040, 755)
+        self.task = None
+        self.studio = studio
+        self.result_item = None
+        self.to_device = False
+        layout = box(self, True, 20, 15)
+        head = box()
+        layout.addLayout(head)
+        head.addWidget(
+            label("New tuning" if device else "Squiglink", 23, "white", True)
+        )
+        self.total = label("")
+        head.addWidget(self.total)
+        head.addStretch()
+        self.refresh = button(
+            "Refresh catalogs", lambda: self.start(squig.refresh, DATA, self.books)
+        )
+        head.addWidget(self.refresh)
+        main = box(gap=18)
+        layout.addLayout(main, 1)
+        sidebar = QWidget()
+        left = box(sidebar, vertical=True)
+        main.addWidget(sidebar, 4)
+        sidebar.setVisible(not device)
+        self.refresh.setVisible(not device)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search brand, IEM, variant or reviewer")
+        self.search.setClearButtonEnabled(True)
+        left.addWidget(self.search)
+        self.results = QListWidget()
+        self.results.setWordWrap(True)
+        left.addWidget(self.results, 1)
+        self.count = label("", 12)
+        left.addWidget(self.count)
+        right = box(vertical=True)
+        main.addLayout(right, 5)
+        self.model = label("", 18, "white", True)
+        self.model.setWordWrap(True)
+        right.addWidget(self.model)
+        self.details = label("", 13)
+        self.details.setWordWrap(True)
+        right.addWidget(self.details)
+        controls = box()
+        right.addLayout(controls)
+        controls.addWidget(label("Signature"))
+        self.shape = QComboBox()
+        self.shape.addItems(list(tunings.SHAPES))
+        controls.addWidget(self.shape)
+        controls.addStretch()
+        controls.addWidget(label("Bass trim" if device else "Bass target"))
+        self.bass = QComboBox()
+        self.bass.addItems(
+            [f"{n:+} dB" for n in range(-6, 7)]
+            if device
+            else [f"+{n} dB" for n in range(13)]
+        )
+        self.bass.setCurrentIndex(6 if device else 8)
+        controls.addWidget(self.bass)
+        self.hint = label("", 13, GREEN)
+        self.hint.setWordWrap(True)
+        right.addWidget(self.hint)
+        self.generate = button("Generate PEQ", self.run_fit)
+        right.addWidget(self.generate)
+        frame = QFrame()
+        frame.setObjectName("surface")
+        right.addWidget(frame, 1)
+        chart = box(frame, True, 12, 5)
+        legend = box()
+        chart.addLayout(legend)
+        for title, color in [
+            (
+                "Baseline" if device and not device.get("relative") else "Measured",
+                MUTED,
+            ),
+            ("Target", GREEN),
+            ("Corrected", ACCENT),
+        ]:
+            legend.addWidget(label(title, 13, color, True))
+        legend.addStretch()
+        legend.addWidget(label("dB  /  Hz", 12))
+        self.graph = Comparison()
+        self.graph.setMinimumHeight(145)
+        chart.addWidget(self.graph, 1)
+        self.tuning = label("", 13, ACCENT)
+        self.tuning.setWordWrap(True)
+        right.addWidget(self.tuning)
+        self.stats = label("", 13)
+        self.stats.setWordWrap(True)
+        right.addWidget(self.stats)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Library name")
+        right.addWidget(self.name)
+        buttons = box()
+        right.addLayout(buttons)
+        self.local = button(
+            "Save tuning" if device else "Add to library", lambda: self.finish(False)
+        )
+        self.save = button(
+            "Save and choose slot…" if device else "Add and choose slot…",
+            lambda: self.finish(True),
+        )
+        self.save.setObjectName("apply")
+        buttons.addWidget(self.local)
+        buttons.addWidget(self.save)
+        self.note = label(
+            "Search is local. Generate downloads a stereo pair. You confirm any DAC write separately.",
+            13,
+        )
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.search.textChanged.connect(self.filter)
+        self.results.currentRowChanged.connect(self.reset)
+        self.bass.currentIndexChanged.connect(self.reset)
+        self.shape.currentIndexChanged.connect(self.reset)
+        self.results.itemDoubleClicked.connect(self.run_fit)
+        self.name.textChanged.connect(self.actions)
+        if device:
+            self.name.setPlaceholderText("Tuning name")
+            self.name.setMaxLength(48)
+            self.total.setText("Local • 10 bands")
+            self.reset()
+        else:
+            self.load(squig.load(DATA))
+        for btn in self.findChildren(QPushButton):
+            btn.setAutoDefault(False)
+        self.search.setFocus()
+
+    def load(self, books):
+        self.books = books
+        self.rows = sorted(
+            [
+                (model, source, base, stem)
+                for base, (source, rows) in books.items()
+                for model, stem in rows
+            ],
+            key=lambda r: r[0].casefold(),
+        )
+        self.keys = [normalize(f"{m} {s} {k}") for m, s, _, k in self.rows]
+        self.total.setText(
+            f"{len(self.rows):,} entries   /   {len(books)} IEM catalogs"
+        )
+        self.filter()
+
+    def filter(self):
+        terms = [normalize(term) for term in self.search.text().split()]
+        matches = [
+            r for r, k in zip(self.rows, self.keys) if all(t in k for t in terms)
+        ]
+        self.visible = matches[:300]
+        self.results.blockSignals(True)
+        self.results.clear()
+        self.results.addItems([f"  {m}\n  {s}" for m, s, _, _ in self.visible])
+        self.results.setCurrentRow(0)
+        self.results.blockSignals(False)
+        self.count.setText(
+            f"{len(matches):,} matches"
+            + ("   •   Refine to see beyond 300" if len(matches) > 300 else "")
+        )
+        self.reset()
+
+    def reset(self):
+        self.result_item = None
+        self.note.setText(
+            "Generate downloads a stereo pair. Check the variant and reviewer before saving."
+        )
+        self.graph.table = None
+        self.graph.update()
+        self.tuning.hide()
+        self.stats.setText("10 bands   •   L/R average   •   105 Hz bass shelf")
+        self.hint.setText(tunings.SHAPES[self.shape.currentText()])
+        i = self.results.currentRow()
+        self.generate.setEnabled(bool(self.device or i >= 0))
+        if self.device:
+            self.model.setText(self.device["name"])
+            self.details.setText(
+                "Measured deviation from reference • 105 Hz bass trim"
+                if self.device.get("relative")
+                else "No raw measurement • Shape is relative to the original PEQ"
+            )
+            self.note.setText(
+                "The original tuning stays available. Saving locally does not change playback."
+            )
+            self.stats.setText("10 bands   •   Stereo   •   48 kHz model")
+        elif i >= 0:
+            m, s, _, stem = self.visible[i]
+            self.model.setText(m)
+            self.details.setText(f"{s}   /   {stem}")
+        else:
+            self.model.setText(
+                "No matches" if self.books else "Refresh catalogs to start searching"
+            )
+            self.details.setText("Try fewer words or refresh the catalogs.")
+        self.name.clear()
+        self.actions()
+
+    def actions(self):
+        valid = (
+            self.result_item is not None
+            and bool(self.name.text().strip())
+            and self.task is None
+        )
+        if valid and self.device:
+            n = self.name.text().strip()
+            valid = tunings.unique(self.device, n) == n
+            self.note.setText(
+                "The original tuning stays available. Choose a slot separately to write to the DAC."
+                if valid
+                else "This tuning name already exists. Choose another name."
+            )
+        self.name.setEnabled(self.result_item is not None)
+        self.local.setEnabled(valid)
+        self.save.setEnabled(
+            bool(
+                valid
+                and self.studio.state
+                and not self.studio.busy
+                and not self.studio.state["preview"]
+            )
+        )
+        self.save.setToolTip(
+            "Review the destination before writing."
+            if self.save.isEnabled()
+            else "Connect your DX5 II and exit preview to write a slot."
+        )
+
+    def run_fit(self):
+        i = self.results.currentRow()
+        if self.device:
+            self.reset()
+            self.start(
+                tunings.generate,
+                self.device,
+                self.shape.currentText(),
+                self.bass.currentIndex() - 6,
+            )
+        elif i >= 0:
+            self.reset()
+            self.start(
+                squig.generate,
+                self.visible[i],
+                self.bass.currentIndex(),
+                self.shape.currentText(),
+            )
+
+    def start(self, fn, *args):
+        if self.task:
+            return
+        self.task = SquigTask(self)
+        self.task.job = (fn, *args)
+        self.task.progress.connect(self.note.setText)
+        self.task.finished.connect(self.task_finished)
+        self.note.setText("Working…")
+        for w in (
+            self.results,
+            self.generate,
+            self.refresh,
+            self.search,
+            self.bass,
+            self.shape,
+        ):
+            w.setEnabled(False)
+        self.actions()
+        self.task.start()
+
+    def task_finished(self):
+        task = self.task
+        self.task = None
+        task.deleteLater()
+        if task.isInterruptionRequested() or task.result is None:
+            super().reject()
+            return
+        for w in (self.results, self.refresh, self.search, self.bass, self.shape):
+            w.setEnabled(True)
+        self.generate.setEnabled(bool(self.device or self.results.currentRow() >= 0))
+        if isinstance(task.result, str):
+            self.note.setText(task.result[:240])
+        elif task.job[0] is squig.refresh:
+            books, msg = task.result
+            self.load(books)
+            self.note.setText(msg)
+        else:
+            self.result_item, self.graph.table, peak = task.result
+            self.graph.update()
+            if self.device:
+                self.name.setText(
+                    tunings.unique(self.device, self.result_item["tuning"])
+                )
+                view = dict(self.device, **self.result_item)
+            else:
+                self.name.setText(self.result_item["name"])
+                view = self.result_item
+            self.tuning.setText(tonality.display(tonality.summary(view)))
+            self.tuning.show()
+            pre = profile(self.result_item)["preamp_left"]
+            self.stats.setText(
+                f"10 bands   •   Preamp {pre:.1f} dB   •   Modeled headroom {-pre - peak:.2f} dB"
+            )
+            self.note.setText(
+                "48 kHz model before preamp. Check the exact variant and source. Fit and insertion depth affect treble."
+            )
+        self.actions()
+
+    def reject(self):
+        if self.task:
+            self.task.requestInterruption()
+            self.note.setText("Stopping after current requests…")
+        else:
+            super().reject()
+
+    def finish(self, to_device):
+        if self.device:
+            self.result_item["tuning"] = self.name.text().strip()
+        else:
+            self.result_item["photo_model"] = self.result_item["name"]
+            self.result_item["name"] = self.name.text().strip()
+        self.to_device = to_device
+        self.accept()
+
+
+class PictureChooser(QDialog):
+    def __init__(self, studio, item):
+        super().__init__(studio)
+        self.setWindowTitle("Choose a picture")
+        self.resize(980, 640)
+        self.item = item
+        self.studio = studio
+        self.searcher = None
+        self.choice = None
+        self.images = []
+        root = box(self, True, 20, 13)
+        root.addWidget(label("Choose a picture", 22, "white", True))
+        bar = box()
+        root.addLayout(bar)
+        self.query = QLineEdit(photos.model(item.get("photo_model", item["name"])))
+        self.query.setPlaceholderText("Brand and model")
+        self.query.setClearButtonEnabled(True)
+        bar.addWidget(self.query, 1)
+        self.query.returnPressed.connect(self.search)
+        bar.addWidget(button("Search", self.search))
+        main = box(gap=18)
+        root.addLayout(main, 1)
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListWidget.ViewMode.IconMode)
+        self.grid.setMovement(QListWidget.Movement.Static)
+        self.grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.grid.setIconSize(QSize(144, 134))
+        self.grid.setGridSize(QSize(172, 172))
+        self.grid.setUniformItemSizes(False)
+        self.grid.setMinimumSize(380, 365)
+        self.grid.setStyleSheet("QListWidget::item {padding:4px; font-size:12px}")
+        self.grid.currentRowChanged.connect(self.preview)
+        main.addWidget(self.grid, 3)
+        panel = box(vertical=True)
+        main.addLayout(panel, 2)
+        self.large = QLabel()
+        self.large.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.large.setFixedSize(350, 350)
+        self.large.setStyleSheet("background:#202429;border-radius:14px")
+        panel.addWidget(self.large, 0, Qt.AlignmentFlag.AlignCenter)
+        self.title = label("", 14, "white", True)
+        self.title.setWordWrap(True)
+        self.source = label("", 13)
+        self.source.setWordWrap(True)
+        panel.addWidget(self.title)
+        panel.addWidget(self.source)
+        panel.addStretch()
+        bottom = box()
+        root.addLayout(bottom)
+        self.status = label("", 13)
+        bottom.addWidget(self.status, 1)
+        self.more = button("Load more", lambda: self.searcher.more())
+        bottom.addWidget(self.more)
+        bottom.addWidget(button("Cancel", self.reject))
+        self.use = button("Use picture", self.select_picture)
+        self.use.setMinimumWidth(145)
+        self.use.setObjectName("apply")
+        bottom.addWidget(self.use)
+        for btn in self.findChildren(QPushButton):
+            btn.setAutoDefault(False)
+        self.search()
+        self.query.selectAll()
+
+    def search(self):
+        if self.searcher:
+            self.searcher.stop()
+            self.searcher = None
+        self.grid.clear()
+        self.images.clear()
+        self.large.clear()
+        self.title.setText("Select a picture to preview it")
+        self.source.clear()
+        self.use.setEnabled(False)
+        self.more.hide()
+        self.term = photos.model(self.query.text())
+        old = self.item["photo"]
+        if old != "icon.svg":
+            self.add(
+                QPixmap(str(ROOT / old)), self.item["name"], "Current picture", old
+            )
+            self.grid.setCurrentRow(0)
+        self.local_count = len(self.images)
+        if len(photos.key(self.term)) < 4:
+            self.status.setText("Enter a brand and model.")
+            return
+        self.searcher = photos.GallerySearch(self, DATA, self.add, self.update_status)
+        self.searcher.start(self.term)
+
+    def add(self, image, title, host, local=None):
+        pix = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
+        if pix.isNull():
+            return
+        entry = QListWidgetItem(QIcon(pix), host.removeprefix("www."))
+        entry.setToolTip(f"{title}  •  {host}")
+        self.images.append((pix, title, host, local))
+        self.grid.addItem(entry)
+        if self.grid.currentRow() < 0:
+            self.grid.setCurrentRow(0)
+
+    def update_status(self, loading, more):
+        count = len(self.images) - self.local_count
+        self.more.setVisible(more)
+        if loading:
+            self.status.setText(f"Searching stores…   {count} pictures loaded")
+        elif count:
+            self.status.setText(
+                f"{count} online picture"
+                + ("s" if count != 1 else "")
+                + "   •   Check the model and color before saving."
+            )
+        elif self.searcher.failed:
+            self.status.setText(
+                "Couldn’t load pictures from the stores. Try again later."
+            )
+        else:
+            self.status.setText(
+                "No matches. Try the brand and model without extra details."
+            )
+
+    def preview(self, i):
+        if i < 0:
+            return
+        pix, title, host, local = self.images[i]
+        self.large.setPixmap(
+            pix.scaled(
+                344,
+                344,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self.title.setText(title)
+        self.source.setText(
+            self.item.get("photo_source", host) if local == self.item["photo"] else host
+        )
+        self.use.setEnabled(local != self.item["photo"])
+
+    def select_picture(self):
+        i = self.grid.currentRow()
+        if i < 0 or not self.use.isEnabled():
+            return
+        pix, title, host, local = self.images[i]
+        if not local:
+            dest = DATA / "pictures" / (uuid.uuid4().hex + ".png")
+            try:
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                if not pix.save(str(dest), "PNG"):
+                    raise OSError("Could not save this picture.")
+            except OSError as exc:
+                QMessageBox.warning(self, "Picture", str(exc))
+                return
+            local = str(dest)
+        self.choice = {
+            "photo": local,
+            "photo_source": f"{title} • {host}",
+            "picture_id": uuid.uuid4().hex,
+            "photo_model": self.item.get("photo_model", self.item["name"]),
+        }
+        self.accept()
+
+    def done(self, result):
+        if self.searcher:
+            self.searcher.stop()
+            self.searcher = None
+        super().done(result)
+
+
+class Studio(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("DX5 Studio")
+        self.resize(1140, 830)
+        self.setMinimumSize(980, 660)
+        self.state = None
+        self.busy = False
+        self.first = True
+        self.pending_preview = None
+        self.manual_mode = DATA / "manual-preview"
+        self.file = DATA / "library.json"
+        self.photos = photos.Photos(self, DATA)
+        self.photo_jobs = {}
+        self.items = load_library(self.file)
+        self.item = self.view = self.profile = None
+        root = box(self, True, 22, 16)
+        header = box()
+        root.addLayout(header)
+        icon = QLabel()
+        icon.setPixmap(QPixmap(str(ROOT / "icon.svg")).scaled(37, 37))
+        header.addWidget(icon)
+        header.addWidget(label("DX5 Studio", 22, "white", True))
+        header.addWidget(button("Squiglink", self.squiglink))
+        header.addStretch()
+        self.status = label("", 14, GREEN, True)
+        header.addWidget(self.status)
+        self.toggle = button("PEQ", lambda: self.start("toggle", not self.state["on"]))
+        header.addWidget(self.toggle)
+        self.refresh = button("Refresh", lambda: self.start())
+        header.addWidget(self.refresh)
+        body = box(gap=20)
+        root.addLayout(body, 1)
+        side = QWidget()
+        side.setFixedWidth(335)
+        body.addWidget(side)
+        left = box(side, True, gap=12)
+        row = box()
+        left.addLayout(row)
+        row.addWidget(label("Library", 18, "white", True))
+        row.addWidget(label("Drag to reorder", 12))
+        row.addStretch()
+        self.up = button("↑", lambda: self.reorder(-1))
+        self.down = button("↓", lambda: self.reorder(1))
+        for btn, direction in [(self.up, "up"), (self.down, "down")]:
+            btn.setToolTip("Move selected device " + direction)
+            btn.setAccessibleName(btn.toolTip())
+            row.addWidget(btn)
+        row = box(gap=6)
+        left.addLayout(row)
+        row.addWidget(button("+ Device", self.new_device))
+        row.addWidget(button("AutoEq", self.community))
+        row.addWidget(button("Import TXT", self.add))
+        self.list = QListWidget()
+        self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.list.setDragDropOverwriteMode(False)
+        self.list.model().rowsMoved.connect(self.moved)
+        self.list.setAccessibleDescription("Drag devices to rearrange them.")
+        self.list.setToolTip("Drag devices to reorder the library, or use ↑ and ↓.")
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.currentRowChanged.connect(self.show_item)
+        self.list.currentRowChanged.connect(self.user_selected)
+        left.addWidget(self.list, 1)
+        left.addWidget(label("SAVED ON DX5 II", 12, MUTED, True))
+        self.slots = QComboBox()
+        left.addWidget(self.slots)
+        row = box()
+        left.addLayout(row)
+        self.use = button("Switch slot", self.switch)
+        self.backup = button("Manage slots", lambda: SlotManager(self).exec())
+        row.addWidget(self.use, 1)
+        row.addWidget(self.backup, 1)
+        right = box(vertical=True, gap=14)
+        body.addLayout(right, 1)
+        self.welcome = QFrame()
+        self.welcome.setObjectName("surface")
+        right.addWidget(self.welcome, 1)
+        welcome = box(self.welcome, True, 32, 15)
+        welcome.addStretch()
+        welcome.addWidget(label("Add your first device", 24, "white", True))
+        welcome.addWidget(
+            label("Start with an IEM or headphones, or import a PEQ profile.")
+        )
+        actions = box()
+        welcome.addLayout(actions)
+        actions.addWidget(button("+ Device", self.new_device))
+        actions.addWidget(button("Import TXT", lambda: self.add()))
+        actions.addWidget(button("AutoEq", lambda: self.community()))
+        actions.addWidget(button("Squiglink", lambda: self.squiglink()))
+        actions.addStretch()
+        welcome.addStretch()
+        self.hero = QWidget()
+        hero = box(self.hero, gap=20)
+        right.addWidget(self.hero)
+        self.photo = QLabel()
+        hero.addWidget(self.photo)
+        details = box(vertical=True, gap=5)
+        hero.addLayout(details, 1)
+        top = box()
+        details.addLayout(top)
+        self.tuning_bar = QWidget()
+        strip = box(self.tuning_bar, gap=5)
+        self.tuning_buttons = []
+        for number in range(1, 5):
+            key = button("")
+            key.setObjectName("tuning")
+            key.setCheckable(True)
+            key.clicked.connect(
+                lambda checked, k=key: self.select_tuning(k.property("index"))
+            )
+            strip.addWidget(key)
+            shortcut = QShortcut(QKeySequence(str(number)), key)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(key.click)
+            self.tuning_buttons.append(key)
+        self.more_tunings = button("More")
+        self.extra_menu = QMenu(self.more_tunings)
+        self.more_tunings.setMenu(self.extra_menu)
+        strip.addWidget(self.more_tunings)
+        top.addWidget(self.tuning_bar, 1)
+        self.new_tune = button("+ Tuning", self.new_tuning)
+        top.addWidget(self.new_tune)
+        self.manage = button("Manage")
+        menu = QMenu(self)
+        for title, fn in [
+            ("Edit profile", self.edit),
+            ("Rename tuning…", self.rename_tuning),
+            ("Remove tuning", self.remove_tuning),
+            ("Choose picture online…", self.find_photo),
+            ("Choose local picture…", self.choose_photo),
+            ("Duplicate", self.duplicate),
+            ("Export TXT", self.export),
+            ("Remove from library", self.remove),
+        ]:
+            action = menu.addAction(title, fn)
+            if title == "Remove tuning":
+                self.delete_tuning = action
+        self.manage.setMenu(menu)
+        top.addWidget(self.manage)
+        self.title = label("", 23, "white", True)
+        self.title.setWordWrap(True)
+        details.addWidget(self.title)
+        self.info = label("")
+        self.info.setWordWrap(True)
+        details.addWidget(self.info)
+        details.addStretch()
+        row = box()
+        details.addLayout(row)
+        self.apply = button("", self.activate)
+        self.apply.setObjectName("apply")
+        row.addWidget(self.apply)
+        self.source = label("", 13)
+        row.addWidget(self.source)
+        row.addStretch()
+        self.auto_preview = QCheckBox("Auto-preview")
+        self.auto_preview.setToolTip(
+            "Choosing a tuning enables PEQ and plays it temporarily on the DX5 II. "
+            "Keep volume low and close other DAC controllers."
+        )
+        self.auto_preview.setChecked(not self.manual_mode.exists())
+        self.auto_preview.toggled.connect(self.set_auto_preview)
+        row.addWidget(self.auto_preview)
+        self.sound = QFrame()
+        self.sound.setObjectName("surface")
+        right.addWidget(self.sound)
+        sound = box(self.sound, pad=10, gap=6)
+        stack = box(vertical=True, gap=4)
+        sound.addLayout(stack, 1)
+        self.sound_rows = []
+        for color in (ACCENT, GREEN):
+            row = box(gap=7)
+            stack.addLayout(row)
+            tag = label("", 13, color, True)
+            tag.setFixedWidth(170)
+            desc = label("", 13, "#d4d9de")
+            desc.setWordWrap(True)
+            row.addWidget(tag)
+            row.addWidget(desc, 1)
+            self.sound_rows.append((tag, desc))
+        guide = button(
+            "Guide",
+            lambda: QMessageBox.information(self, "Sound signatures", tonality.GUIDE),
+        )
+        sound.addWidget(guide)
+        frame = QFrame()
+        frame.setObjectName("surface")
+        self.chart_frame = frame
+        right.addWidget(frame, 4)
+        self.empty = QFrame()
+        self.empty.setObjectName("surface")
+        right.addWidget(self.empty, 9)
+        empty = box(self.empty, True, 30, 15)
+        empty.addStretch()
+        empty.addWidget(label("No PEQ configured", 21, "white", True))
+        empty.addWidget(
+            label("Use this device with PEQ off, or add filters for the exact model.")
+        )
+        actions = box()
+        empty.addLayout(actions)
+        actions.addWidget(button("Squiglink", lambda: self.squiglink(True)))
+        actions.addWidget(button("AutoEq", lambda: self.community(True)))
+        actions.addWidget(button("Attach TXT", lambda: self.add(True)))
+        actions.addWidget(button("Enter filters", self.edit))
+        actions.addStretch()
+        empty.addStretch()
+        chart = box(frame, True, 15, 5)
+        row = box()
+        chart.addLayout(row)
+        row.addWidget(label("Filter response", 16, "white", True))
+        row.addStretch()
+        row.addWidget(label("dB  /  Hz     •     48 kHz model before preamp", 12))
+        self.curve = Curve()
+        self.curve.setMinimumHeight(142)
+        chart.addWidget(self.curve, 1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        right.addWidget(self.scroll, 5)
+        self.note = label("Keep playback volume low when switching.", 13)
+        root.addWidget(self.note)
+        self.populate(0)
+        self.start()
+
+    def populate(self, idx):
+        self.list.blockSignals(True)
+        self.list.clear()
+        for item in self.items:
+            entry = QListWidgetItem()
+            entry.setFlags(entry.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+            entry.setSizeHint(QSize(290, 64))
+            self.list.addItem(entry)
+            w = QWidget()
+            w.setStyleSheet("background:transparent")
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            line = box(w, pad=5, gap=12)
+            image = QLabel()
+            image.setPixmap(picture(ROOT / item["photo"], 50))
+            line.addWidget(image)
+            column = box(vertical=True, gap=3)
+            line.addLayout(column, 1)
+            profiles = [profile(x) for x in tunings.variants(item)]
+            p = profile(tunings.selected(item))
+            active = any(self.active(preset) for preset in profiles)
+            tones = tonality.summary(tunings.selected(item))
+            tag = (
+                (
+                    "   /   "
+                    + ("EQ " if tones[0][0] == "EQ only" else "")
+                    + tones[0][1].upper()
+                )
+                if tones
+                else ""
+            )
+            entry.setToolTip(tonality.display(tones) if tones else item["name"])
+            column.addWidget(
+                label(
+                    item["kind"].upper()
+                    + (
+                        "   ●  ACTIVE"
+                        if active
+                        else "   /   NO PEQ"
+                        if not p
+                        else "   /   SAVED"
+                        if self.state
+                        and any(q and match(q, self.state["presets"]) for q in profiles)
+                        else "   /   LOCAL"
+                    )
+                    + tag,
+                    10,
+                    GREEN if active else MUTED,
+                    True,
+                )
+            )
+            title = label(
+                item["name"] + (f"  ×{len(profiles)}" if len(profiles) > 1 else ""),
+                14,
+                "white",
+                True,
+            )
+            title.setWordWrap(True)
+            title.setToolTip(item["name"])
+            column.addWidget(title)
+            self.list.setItemWidget(entry, w)
+        self.welcome.setVisible(not self.items)
+        self.hero.setVisible(bool(self.items))
+        idx = max(0, min(idx, len(self.items) - 1)) if self.items else -1
+        self.list.setCurrentRow(idx)
+        self.list.blockSignals(False)
+        if self.items:
+            self.show_item(idx)
+        else:
+            self.item = self.view = self.profile = self.pending_preview = None
+            for panel in (self.sound, self.empty, self.chart_frame, self.scroll):
+                panel.hide()
+            self.up.setEnabled(False)
+            self.down.setEnabled(False)
+            self.controls()
+
+    def user_selected(self):
+        self.pending_preview = None
+        self.first = False
+
+    def active(self, p):
+        s = self.state
+        if not p or not s or not s["on"]:
+            return False
+        if s["preview"]:
+            return s["signature"] == signature(p)
+        return bool(
+            match(p, [x for x in s["presets"] if x["index"] == s["stored_index"]])
+        )
+
+    def show_tunings(self):
+        short = {"V-shaped": "V", "U-shaped": "U", "W-shaped": "W"}
+        variants = list(tunings.variants(self.item))
+        selected = self.item.get("selected", 0)
+        # Keep the comparison buttons in a consistent order even after imports.
+        positions = {name: i for i, name in enumerate(short, 1)}
+        self.extra_menu.clear()
+        visible = set()
+        for idx, variant in enumerate(variants):
+            preset = profile(variant)
+            slot = (
+                match(preset, self.state["presets"]) if preset and self.state else None
+            )
+            status = (
+                "   •   Playing"
+                if self.active(preset)
+                else f"   •   Slot {slot['index'] + 1:02}"
+                if slot
+                else "   •   Local"
+            )
+            title = tunings.title(variant)
+            position = positions.get(title) if idx else 0
+            if position is None or position in visible:
+                action = self.extra_menu.addAction((title + status).replace("&", "&&"))
+                action.setCheckable(True)
+                action.setChecked(idx == selected)
+                action.triggered.connect(lambda checked, i=idx: self.select_tuning(i))
+                continue
+            visible.add(position)
+            key = self.tuning_buttons[position]
+            key.setProperty("index", idx)
+            key.setText(short.get(title, "Original") if idx else "Original")
+            key.setAccessibleName(title)
+            key.setToolTip(f"{title}{status}   •   Shortcut {position + 1}")
+            key.setChecked(idx == selected)
+        for position, key in enumerate(self.tuning_buttons):
+            key.setVisible(position in visible)
+        self.more_tunings.setVisible(bool(self.extra_menu.actions()))
+
+    def show_item(self, i):
+        if i < 0:
+            return
+        self.item = self.items[i]
+        self.title.setText(self.item["name"])
+        self.show_photo()
+        self.up.setEnabled(i > 0)
+        self.down.setEnabled(i < len(self.items) - 1)
+        self.show_tunings()
+        self.delete_tuning.setEnabled(bool(self.item.get("selected")))
+        self.view = tunings.selected(self.item)
+        self.profile = p = profile(self.view)
+        self.new_tune.setEnabled(bool(self.item["text"].strip()))
+        tones = tonality.summary(self.view)
+        self.sound.setVisible(bool(tones))
+        for j, (tag, desc) in enumerate(self.sound_rows):
+            tag.setVisible(j < len(tones))
+            desc.setVisible(j < len(tones))
+            if j < len(tones):
+                stage, shape, plain = tones[j]
+                tag.setText(f"{stage}  ·  {shape}")
+                desc.setText(plain)
+        self.chart_frame.setVisible(bool(p))
+        self.scroll.setVisible(bool(p))
+        self.empty.setVisible(not p)
+        self.info.setToolTip(self.item.get("source", ""))
+        if not p:
+            self.info.setText("Uncorrected playback")
+            self.controls()
+            return
+        bands = p["bands_left"]
+        self.info.setText(
+            f"{tunings.title(self.view)}   •   Preamp  {p['preamp_left']:+.1f} dB      •      {len(bands)} bands      •      L + R"
+        )
+        self.curve.values = list(response(bands))
+        self.curve.update()
+        inner = QWidget()
+        inner.setObjectName("inner")
+        table = box(inner, True, 7, 1)
+        rows = [["BAND", "TYPE", "FREQUENCY", "GAIN", "Q"]]
+        for j, b in enumerate(bands, 1):
+            name = {"PK": "Peak", "LS": "Low shelf", "HS": "High shelf"}[b["type"]]
+            rows.append(
+                [
+                    f"{j:02}",
+                    name if b["enabled"] else "Off",
+                    f"{b['freq_hz']:,.0f} Hz",
+                    f"{b['gain_db']:+.1f} dB",
+                    f"{b['q']:.4f}".rstrip("0").ljust(4, "0"),
+                ]
+            )
+        for j, r in enumerate(rows):
+            line = box()
+            table.addLayout(line, 1)
+            for k, (value, width) in enumerate(zip(r, [1, 2, 2, 2, 1])):
+                cell = label(
+                    value,
+                    12 if not j else 13,
+                    MUTED if not j or not k else ACCENT if k == 3 else "#e3e6ec",
+                    not j,
+                )
+                cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                line.addWidget(cell, width)
+        self.scroll.setWidget(inner)
+        self.controls()
+
+    def controls(self):
+        ready = bool(self.state and not self.busy)
+        self.tuning_bar.setEnabled(not self.busy or self.worker.job[0] == "preview")
+        self.refresh.setEnabled(not self.busy)
+        for w in [self.toggle, self.use, self.backup, self.slots]:
+            w.setEnabled(ready)
+        self.toggle.setText(
+            "PEQ  " + ("On" if self.state["on"] else "Off")
+            if ready and self.state["on"] is not None
+            else "PEQ"
+        )
+        self.toggle.setEnabled(ready and self.state["on"] is not None)
+        self.slot = (
+            match(self.profile, self.state["presets"])
+            if ready and self.profile
+            else None
+        )
+        if not self.profile:
+            off = ready and self.state["on"] is False
+            self.apply.setEnabled(ready and self.state["on"] is True)
+            self.apply.setText("PEQ is off" if off else "Turn PEQ off")
+            self.source.setText("No filters assigned")
+            return
+        active = self.active(self.profile)
+        self.apply.setEnabled(ready and not active)
+        self.apply.setText(
+            "Working…"
+            if self.busy
+            else "Active on DX5 II"
+            if active
+            else "Switch to profile"
+            if self.slot
+            else "Preview on DX5 II"
+        )
+        self.source.setText(
+            ""
+            if not ready
+            else f"Slot {self.slot['index'] + 1:02}"
+            if self.slot
+            else "Local"
+        )
+
+    def start(self, action="read", target=None):
+        if self.busy:
+            return
+        self.busy = True
+        self.status.setText(
+            "Reading DX5 II…"
+            if action == "read"
+            else "Backing up and verifying slot…"
+            if action == "save"
+            else "Checking playback…"
+        )
+        self.worker = Worker()
+        self.worker.job = (action, target)
+        self.controls()
+        self.worker.finished.connect(self.done)
+        self.worker.start()
+
+    def done(self):
+        self.busy = False
+        pending, self.pending_preview = self.pending_preview, None
+        result = self.worker.result
+        self.slots.clear()
+        idx = self.list.currentRow()
+        self.state = None
+        if isinstance(result, str):
+            self.status.setText("Offline  •  Local library")
+            self.note.setText(
+                "Check USB access and close other DAC apps, then refresh.  "
+                + result[:75]
+            )
+            self.note.setToolTip(result)
+            if self.worker.job[0] != "read":
+                QMessageBox.warning(self, "Check DAC before continuing", result)
+        else:
+            self.state = s = result
+            for x in s["presets"]:
+                self.slots.addItem(f"{x['index'] + 1:02}    {x['name']}", x)
+                if x["index"] == s["stored_index"]:
+                    self.slots.setCurrentIndex(self.slots.count() - 1)
+            current = "Temporary preview" if s["preview"] else s["stored_name"]
+            self.status.setText(f"●  DX5 II   ·   v{s['fw']}    /    {current}")
+            self.note.setText(
+                "Preview mode • Switch to a saved slot to exit. The DAC confirms preview mode only."
+                if s["preview"]
+                else "Keep volume low. Auto-preview enables PEQ when you choose a tuning."
+            )
+            if self.first and idx == 0:
+                playing = next(
+                    (
+                        (i, j)
+                        for i, x in enumerate(self.items)
+                        for j, v in enumerate(tunings.variants(x))
+                        if self.active(profile(v))
+                    ),
+                    None,
+                )
+                if playing:
+                    idx, j = playing
+                    if j or self.items[idx].get("selected"):
+                        self.items[idx]["selected"] = j
+                self.first = False
+            if self.worker.job[0] == "save":
+                old, new = self.worker.job[1]
+                self.note.setText(
+                    f"Verified slot {old['index'] + 1:02}  •  {new['name']}     /     All previous slots backed up."
+                )
+        self.populate(idx)
+        if pending and pending == self.profile:
+            self.preview_selection()
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, SquigDialog):
+            dialog.actions()
+
+    def closeEvent(self, event):
+        if self.busy and self.worker.job[0] != "read":
+            event.ignore()
+        else:
+            self.worker.wait()
+            event.accept()
+
+    def activate(self):
+        if not self.profile:
+            self.start("toggle", False)
+        elif self.slot:
+            self.start("slot", self.slot)
+        elif (
+            QMessageBox.question(
+                self,
+                "Temporary preview",
+                "Play these filters and enable PEQ? Lower volume first and close other DAC controllers. Switch back with a saved slot. Preview does not verify individual bands.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.start("preview", self.profile)
+
+    def switch(self):
+        self.start("slot", self.slots.currentData())
+
+    def save_slots(self):
+        self.write("DX5 II presets.json", json.dumps(self.state, indent=2))
+
+    def write(self, name, text):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save file", str(Path.home() / Path(name).name)
+        )
+        if path:
+            try:
+                if (
+                    Path(path).resolve() == storage.ORIGINAL.resolve()
+                    or storage.BACKUPS.resolve() in Path(path).resolve().parents
+                ):
+                    raise OSError("Choose a location outside the automatic backups.")
+                Path(path).write_text(text)
+            except OSError as e:
+                QMessageBox.warning(self, "Save failed", str(e))
+
+    def export(self):
+        if not self.profile:
+            QMessageBox.information(self, "Export", "Assign a PEQ before exporting.")
+            return
+        suffix = " - " + tunings.title(self.view) if self.item.get("tunings") else ""
+        self.write(self.item["name"] + suffix + ".txt", self.view["text"])
+
+    def commit(self, items, i):
+        tmp = self.file.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(items, indent=2))
+            tmp.replace(self.file)
+        except OSError as e:
+            QMessageBox.warning(self, "Save failed", str(e))
+            return
+        self.items = items
+        self.populate(i)
+
+    def change(self, item, i):
+        items = self.items.copy()
+        items[i : i + 1] = [item]
+        self.commit(items, i)
+
+    def show_photo(self):
+        item = self.item
+        self.photo.setFixedSize(158, 158)
+        self.photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.photo.setStyleSheet("border-radius:16px;background:#1c2025;color:#b2bdca")
+        self.photo.setToolTip(
+            item.get("photo_source", "Manage → Choose picture online")
+        )
+        if item.get("picture_id") in self.photo_jobs:
+            self.photo.setText("Finding picture…")
+        elif item["photo"] == "icon.svg" and item.get("photo_model"):
+            self.photo.setText("No picture found\n\nManage →\nChoose picture online")
+        else:
+            self.photo.setPixmap(picture(ROOT / item["photo"], 158))
+
+    def find_photo(self):
+        index = self.list.currentRow()
+        dlg = PictureChooser(self, self.items[index])
+        try:
+            if dlg.exec() and dlg.choice:
+                self.change(dict(self.items[index], **dlg.choice), index)
+        finally:
+            dlg.deleteLater()
+
+    def import_picture(self, item, i):
+        if item["photo"] != "icon.svg":
+            self.change(item, i)
+            return
+        query = item["photo_model"]
+        uid = uuid.uuid4().hex
+        item["picture_id"] = uid
+        self.photo_jobs[uid] = query
+        self.change(item, i)
+        if i >= len(self.items) or self.items[i] is not item:
+            self.photo_jobs.pop(uid, None)
+            return
+
+        def downloaded(result):
+            self.photo_jobs.pop(uid, None)
+            idx = next(
+                (j for j, x in enumerate(self.items) if x.get("picture_id") == uid),
+                None,
+            )
+            if idx is None:
+                return
+            if result:
+                items = self.items.copy()
+                items[idx] = dict(items[idx], **result)
+                self.commit(items, self.list.currentRow())
+            else:
+                self.show_photo()
+
+        self.photos.lookup(query, downloaded)
+
+    def choose_photo(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose picture", "", "Pictures (*.jpg *.jpeg *.png *.webp)"
+        )
+        if path:
+            image = QPixmap(path)
+            dest = DATA / (uuid.uuid4().hex + ".png")
+            if image.isNull() or not image.scaled(
+                700,
+                700,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ).save(str(dest)):
+                QMessageBox.warning(self, "Picture", "Could not save this picture.")
+                return
+            self.change(
+                dict(
+                    self.item,
+                    photo=str(dest),
+                    picture_id=uuid.uuid4().hex,
+                    photo_source="Custom picture",
+                ),
+                self.list.currentRow(),
+            )
+
+    def remove(self):
+        if (
+            QMessageBox.question(
+                self,
+                "Remove local profile",
+                "Remove "
+                + self.item["name"]
+                + (" and all its tunings" if self.item.get("tunings") else "")
+                + " from this library? Saved DAC slots are unchanged.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            items = self.items.copy()
+            items.pop(self.list.currentRow())
+            self.commit(items, 0)
+
+    def duplicate(self):
+        self.editor(
+            dict(
+                self.item, name=self.item["name"] + " copy", picture_id=uuid.uuid4().hex
+            ),
+            len(self.items),
+        )
+
+    def set_auto_preview(self, enabled):
+        self.pending_preview = None
+        try:
+            if enabled:
+                self.manual_mode.unlink(missing_ok=True)
+            else:
+                self.manual_mode.touch()
+        except OSError as error:
+            QMessageBox.warning(self, "Could not save preview preference", str(error))
+
+    def preview_selection(self):
+        if not (self.auto_preview.isChecked() and self.state and self.profile):
+            return
+        if self.busy:
+            # Finish the current USB transfer, then play only the latest choice.
+            if self.worker.job[0] == "preview":
+                self.pending_preview = self.profile
+        elif not self.active(self.profile):
+            self.start("preview", self.profile)
+
+    def select_tuning(self, index):
+        if self.item and 0 <= index <= len(self.item.get("tunings", [])):
+            self.first = False
+            self.change(dict(self.item, selected=index), self.list.currentRow())
+            if self.item.get("selected", 0) == index:
+                self.preview_selection()
+
+    def new_tuning(self):
+        self.first = False
+        i = self.list.currentRow()
+        dlg = SquigDialog(self, self.item)
+        try:
+            if dlg.exec():
+                updated = tunings.append(self.items[i], dlg.result_item)
+                self.change(updated, i)
+                if (
+                    self.items[i] is updated
+                    and dlg.to_device
+                    and self.state
+                    and not self.busy
+                ):
+                    SlotManager(self).exec()
+        finally:
+            dlg.deleteLater()
+
+    def update_tuning(self, **changes):
+        i = self.item.get("selected", 0)
+        if i:
+            extra = self.item["tunings"].copy()
+            extra[i - 1] = dict(extra[i - 1], **changes)
+            updated = dict(self.item, tunings=extra)
+        else:
+            updated = dict(self.item, **changes)
+        self.change(updated, self.list.currentRow())
+
+    def rename_tuning(self):
+        name, ok = QInputDialog.getText(
+            self, "Rename tuning", "Tuning name", text=tunings.title(self.view)
+        )
+        name = name.strip()
+        if not ok or name == tunings.title(self.view):
+            return
+        if not name or len(name) > 48 or tunings.unique(self.item, name) != name:
+            QMessageBox.warning(
+                self, "Tuning name", "Use a unique name of 1–48 characters."
+            )
+            return
+        self.update_tuning(tuning=name)
+
+    def remove_tuning(self):
+        i = self.item.get("selected", 0)
+        if (
+            i
+            and QMessageBox.question(
+                self,
+                "Remove tuning",
+                f"Remove {tunings.title(self.view)} from this device’s library? Saved DAC slots are unchanged.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            extra = self.item["tunings"].copy()
+            extra.pop(i - 1)
+            self.change(
+                dict(self.item, tunings=extra, selected=0), self.list.currentRow()
+            )
+
+    def edit(self):
+        if self.item.get("selected"):
+            text, ok = QInputDialog.getMultiLineText(
+                self, "Edit tuning", tunings.title(self.view), self.view["text"]
+            )
+            if ok:
+                try:
+                    parse(text)
+                except ValueError as e:
+                    QMessageBox.warning(self, "Invalid PEQ", str(e))
+                    return
+                self.update_tuning(text=text, signature="Custom")
+        else:
+            self.editor(self.item, self.list.currentRow())
+
+    def moved(self, parent, first, last, destination, row):
+        # Let Qt finish moving the persistent editors before rebuilding thumbnails.
+        j = row - 1 if row > first else row
+        self.first = False
+        items = self.items.copy()
+        items.insert(j, items.pop(first))
+        QTimer.singleShot(0, lambda: self.commit(items, j))
+
+    def squiglink(self, attach=False):
+        dlg = SquigDialog(self)
+        i = self.list.currentRow() if attach else len(self.items)
+        if attach:
+            dlg.search.setText(self.item["name"])
+        try:
+            if not dlg.exec():
+                return
+            self.first = False
+            item = dlg.result_item
+            if not attach:
+                for j, prior in enumerate(self.items):
+                    if (
+                        prior.get("url") == item.get("url")
+                        and prior["name"] == item["name"]
+                        and prior.get("relative") == item.get("relative")
+                        and prior["text"].strip()
+                    ):
+                        variant = {k: item[k] for k in ("text", "signature", "trim")}
+                        variant["tuning"] = tunings.unique(prior, item["tuning"])
+                        self.change(tunings.append(prior, variant), j)
+                        if dlg.to_device and self.state and not self.busy:
+                            SlotManager(self).exec()
+                        return
+            if attach:
+                item["photo"] = self.items[i]["photo"]
+            self.import_picture(item, i)
+            if len(self.items) > i and (
+                self.items[i] is item
+                or self.items[i].get("picture_id") == item.get("picture_id")
+                and item.get("picture_id")
+            ):
+                self.list.scrollToItem(self.list.currentItem())
+                if dlg.to_device and self.state and not self.busy:
+                    SlotManager(self).exec()
+        finally:
+            dlg.deleteLater()
+
+    def reorder(self, offset):
+        i = self.list.currentRow()
+        j = i + offset
+        if 0 <= j < len(self.items):
+            items = self.items.copy()
+            items.insert(j, items.pop(i))
+            self.commit(items, j)
+            self.list.scrollToItem(self.list.currentItem())
+
+    def new_device(self):
+        self.editor(
+            {"name": "", "kind": "IEM", "photo": "icon.svg", "text": ""},
+            len(self.items),
+        )
+
+    def community(self, attach=False):
+        i = self.list.currentRow() if attach else len(self.items)
+        dlg = Catalog(self, DATA, self.item["name"] if attach else "")
+        if dlg.exec():
+            name, kind, source, url = dlg.choice
+            item = (
+                self.items[i].copy()
+                if attach
+                else {"name": name, "kind": kind, "photo": "icon.svg"}
+            )
+            item.update(
+                text=dlg.text,
+                source=f"AutoEq • {name} / {source}",
+                url=url,
+                photo_model=name,
+                stock=dlg.stock,
+                relative=dlg.relative,
+            )
+            self.editor(item, i, lookup=True)
+
+    def add(self, attach=False):
+        i = self.list.currentRow() if attach else len(self.items)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import stereo APO text", "", "Profiles (*.txt);;All files (*)"
+        )
+        if path:
+            try:
+                text = Path(path).read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError) as e:
+                QMessageBox.warning(self, "Import failed", str(e))
+                return
+            item = (
+                self.items[i].copy()
+                if attach
+                else {"name": Path(path).stem, "kind": "IEM", "photo": "icon.svg"}
+            )
+            item.update(text=text)
+            self.editor(item, i)
+
+    def editor(self, item, i, lookup=False):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Local profile")
+        dlg.resize(650, 470)
+        layout = box(dlg, True, 18)
+        name = QLineEdit(item["name"])
+        name.setMaxLength(150)
+        name.setPlaceholderText("Brand and model")
+        kind = QComboBox()
+        kind.addItems(["IEM", "Headphones"])
+        kind.setCurrentText(item["kind"])
+        txt = QPlainTextEdit(item["text"])
+        txt.setPlaceholderText(
+            "Optional stereo PEQ. Leave blank for an unconfigured device.\n\nExample format\nPreamp: -3.0 dB\nFilter 1: ON PK Fc 1000 Hz Gain -1.0 dB Q 1.00"
+        )
+        txt.setStyleSheet("font:14px monospace")
+        if item.get("source"):
+            source = label(item["source"], 13, ACCENT)
+            source.setWordWrap(True)
+            layout.addWidget(source)
+        if lookup:
+            sound = label(tonality.display(tonality.summary(item)), 13, GREEN)
+            sound.setWordWrap(True)
+            layout.addWidget(sound)
+        for w in [
+            name,
+            kind,
+            label(
+                "Stereo APO text   •   Changes stay local until you apply a profile."
+            ),
+            txt,
+            button("Save to library", dlg.accept),
+        ]:
+            layout.addWidget(w)
+        while dlg.exec():
+            try:
+                if item.get("tunings") and not txt.toPlainText().strip():
+                    raise ValueError("Keep the original PEQ while other tunings exist.")
+                if txt.toPlainText().strip():
+                    parse(txt.toPlainText())
+                if not name.text().strip():
+                    raise ValueError("Enter a name.")
+            except ValueError as e:
+                QMessageBox.warning(self, "Check profile", str(e))
+                continue
+            save = self.import_picture if lookup else self.change
+            save(
+                dict(
+                    item,
+                    name=name.text().strip(),
+                    kind=kind.currentText(),
+                    text=txt.toPlainText(),
+                ),
+                i,
+            )
+            break
+
+
+if __name__ == "__main__":
+    DATA.mkdir(parents=True, exist_ok=True)
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    app.setWindowIcon(QIcon(str(ROOT / "icon.svg")))
+    app.setDesktopFileName("dx5-studio")
+    lock = QLockFile(str(DATA / "app.lock"))
+    if not lock.tryLock():
+        QMessageBox.information(None, "DX5 Studio", "DX5 Studio is already running.")
+        sys.exit()
+    window = Studio()
+    window.show()
+    sys.exit(app.exec())

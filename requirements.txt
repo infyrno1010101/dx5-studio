@@ -1,0 +1,6 @@
+dx5ii-cli==0.1.1
+hidapi==0.16.0
+PyQt6>=6.4
+numpy>=1.24
+scipy>=1.10
+requests>=2.31

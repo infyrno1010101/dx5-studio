@@ -1,2 +1,108 @@
-# dx5-studio
-Linux desktop app for managing Topping DX5 II parametric EQ profiles, comparing tunings and importing measurements from Squiglink and AutoEq.
+# DX5 Studio
+
+**A Linux desktop app for managing parametric EQ on the Topping DX5 II.** Keep a local library of IEMs and headphones, compare tunings while music plays, and choose which profiles occupy the DAC’s ten slots.
+
+New installations start with an empty library. No personal device list, EQ settings, photos, DAC snapshots or reviewer measurements are distributed.
+
+## Quick start
+
+Use Linux with Python 3.11 or newer, pip, venv and a Qt-compatible desktop. Clone or extract this repository into a permanent directory. From that directory run the following as your normal user.
+
+```bash
+./install.sh
+./run.sh
+```
+
+The installer downloads dependencies from PyPI into `.venv` and adds a per-user applications menu entry. It uses this checkout directly. To update a clone, close the app, run `git pull --ff-only` and rerun `./install.sh`. To uninstall, remove the `dx5-studio.desktop` launcher from `$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`). Keep a copy of your library and any backups before removing the checkout.
+
+The library works offline without a DAC. For playback, connect the DX5 II by USB and close other controllers. If it stays offline, check your distribution’s USB HID permissions for your desktop user, reconnect and click **Refresh**. Avoid running the GUI as root.
+
+## Compare tunings
+
+1. Choose **+ Device** for a manual entry or import a profile from **AutoEq**, **Squiglink** or **Import TXT**. For either online catalog, click its refresh button on first use.
+2. Use **+ Tuning** to generate and save each desired variation. Keep the default names V-shaped, U-shaped and W-shaped for the quick buttons.
+3. Lower the volume. With **Auto-preview** checked, click a tuning or press its key while the main window has focus. Only saved variations have shortcuts.
+
+| Key | Tuning | Expected emphasis |
+| --- | --- | --- |
+| **1** | Original | The device’s base PEQ |
+| **2** | V | Bass and treble with recessed vocals |
+| **3** | U | Gentler bass and treble lift |
+| **4** | W | Bass, vocal presence and highs |
+
+**Original** is the base correction. Use the **PEQ** toggle to hear bypassed playback. Preview enables PEQ and leaves the stored presets intact. Switch to a saved slot to exit preview.
+
+> [!WARNING]
+> This is an independent, unofficial application. Export your slots before the first write. Pause playback and lower volume before replacing a preset. Avoid disconnecting the DAC during transfers. A failed preview may leave some filters applied. See [slot management and recovery](#manage-slots).
+
+## Playback and local storage
+
+- Lower your volume first. Select a photo to inspect the filters. **Switch to profile** selects a saved preset with matching filters and preamps and enables PEQ. **Switch slot** also works with the factory presets.
+- **Preview on DX5 II** uses the device’s temporary audition mode for unmatched profiles. Close other DAC controllers first. Avoid changing DAC settings during a transfer. The app checks preview mode before sending filters and checks its identifier afterward. The protocol does not verify individual preview bands. A failed write may leave a partial preview. Select a saved slot to exit preview, including before quitting if desired. Closing the app leaves playback alone.
+- **PEQ** toggles correction. **Refresh** rereads the device after external changes or reconnection. **Manage slots → Export all slots** saves the last device read as JSON. Refresh first if settings changed elsewhere.
+- **Manage** lets you edit, duplicate, remove, export, or change pictures locally. **Import TXT** accepts stereo APO with a preamp from −12 to 0 dB and up to ten PK, LS/LSC or HS/HSC filters. Saved changes go into the XDG data directory (normally ~/.local/share/dx5-studio). The original files stay intact. The curve uses a 48 kHz biquad model before preamp.
+
+USB backend [dx5ii-cli 0.1.1](https://pypi.org/project/dx5ii-cli/0.1.1/) is an unofficial implementation targeting firmware 2.58. Slot replacement and readback were verified here on 2.63. This project uses private preview helpers pinned to that version. Product photos are downloaded locally. A fresh checkout displays the app icon until you choose a picture.
+
+## Devices and community profiles
+
+Drag a device to a new position in the library, or select it and use ↑ or ↓. Order is saved locally and leaves DAC slot numbers unchanged. Use **+ Device** to enter an IEM or headphones. You can leave the filters blank, then use **Manage → Choose local picture…** and attach filters later. Selecting a device never changes playback. For an unconfigured model, click **Turn PEQ off** for bypass. This changes the global DAC PEQ switch.
+
+**AutoEq** downloads the [results index](https://github.com/jaakkopasanen/AutoEq/blob/master/results/INDEX.md) when you click **Refresh catalog from GitHub**. Search the local index by model and source, check variants and select **Load selected PEQ for review**. Profiles outside supported ranges are rejected. Downloading never applies PEQ.
+
+## Multiple tunings per device
+
+1. Select a configured IEM or headphone and click **+ Tuning**. This works offline, including for devices imported from AutoEq or Squiglink.
+2. Choose a **Signature**. V-shaped emphasizes bass and highs and pushes voices back. U-shaped gives a gentler lift at both ends. W-shaped also brings voices forward. You can also choose Balanced, Warm, Vocal, Bright or Relaxed.
+3. Adjust bass by up to ±6 dB and click **Generate PEQ**. Review the graph, give the tuning a name and click **Save tuning**. The original stays available.
+4. Lower the volume and close other DAC controllers. With **Auto-preview** enabled (the default), clicking **Original**, **V**, **U** or **W** enables PEQ and plays that tuning temporarily. With the main window focused, press **1** for Original, **2** for V, **3** for U or **4** for W. The highlighted button shows your selection. Find additional named tunings under **More**. If you switch quickly, the current transfer finishes and only the latest choice follows. Selecting a device alone leaves playback unchanged.
+5. Uncheck **Auto-preview** to browse tunings silently. This preference persists across launches. Use **Preview on DX5 II** or **Switch to profile** for manual playback. To leave preview, choose a saved slot and click **Switch slot**.
+
+**Save and choose slot…** opens **Manage slots** after saving locally. Each tuning stored on the DAC uses one of ten slots. Local alternatives use no slots. Use **Manage** to rename a tuning or remove an extra tuning. Removing the device removes all its local tunings.
+
+The signatures are custom targets. The app fits ten filters using the device’s relative response when available. Without measurements it applies the requested change to the original PEQ. In that case the graph estimates the filter effect only. Each new tuning starts from the same baseline, so adjustments do not accumulate.
+
+## Manage slots
+
+Select **Manage slots**, choose the destination on the left and the source on the right. Local library includes configured devices only. Names must be unique and fit in 14 UTF-8 bytes. To restore an individual slot, choose **Open JSON backup…** and select your exported backup or a snapshot from the local backups directory. The optional **Original backup** entry is available only on installations with a user-provided snapshot named `original.json` in the backups directory. Restore uses decoded settings, not raw firmware data. Replacing an entry in the local library alone does not write to the DAC.
+
+Before writing, exit preview, pause playback, lower volume and close other controllers. The app rereads the device, checks the destination, saves a timestamped snapshot in ~/.local/share/dx5-studio/backups, temporarily mutes the DAC and selects the destination. It verifies the saved filters and name, then returns to the prior slot and mute state. Editing the active slot changes its sound. Avoid unplugging or using the remote during this process. If verification fails during programming, the app attempts rollback. After an interrupted write, check mute, refresh and restore the affected slot from the last good backup as needed.
+
+## Squiglink measurements
+
+1. Open **Squiglink** and click **Refresh catalogs** on first use. This downloads the [public Squiglink directory](https://squig.link/squigsites.json) and IEM catalogs for offline searches. Search by brand, model, variant or reviewer. Narrow broad searches to see results beyond the first 300 matches.
+2. Select the correct tips, tuning switches and source version where listed. Choose a **Signature**, set the target bass shelf (0–12 dB, default +8 dB) and click **Generate PEQ**. The app fetches the two measurement files directly from the selected source and computes a shared stereo correction locally. Review the model, graph and preamp, then adjust the library name if needed.
+3. **Add to library** saves the profile for offline use. **Add and choose slot…** saves it locally and opens the slot manager. Click a destination, check the short device name and confirm the replacement. Canceling the slot dialog keeps the local profile. **Manage → Choose local picture…** assigns a photo. For a device without PEQ, use Squiglink inside its empty profile to keep its existing picture.
+4. To try a profile before writing, add it to the library and use **Preview on DX5 II**. Return to a stored slot before writing.
+
+Search and saved PEQs work offline. Generating a new fit requires network access. The app reads standard IEM catalogs and L/R files (or the first L1/R1 pair). It excludes separate 5128, earbud and headphone catalogs. Some sites have missing channels, custom file layouts or site-specific calibrations. The generator uses the raw source files without site-specific display compensation, so graphs may differ. If measurements cannot be loaded or validated, try another reviewer. No alternate model is substituted.
+
+The local fitter uses the [AutoEq in-ear target](https://github.com/jaakkopasanen/AutoEq/blob/master/targets/AutoEq%20in-ear.csv), normalizes the mean of the left and right SPL traces at 1 kHz, and fits eight peaks and two shelves. It smooths the upper frequencies, checks the rounded filters at six sample rates, and reserves at least 1 dB of modeled headroom. The chart shows the prediction before preamp. It cannot account for your ear shape, seal or individual unit variation. The AutoEq target uses the [MIT license](assets/AutoEq-LICENSE.txt).
+
+## Automatic pictures
+
+Adding a profile from Squiglink or AutoEq looks up a picture in the background. The app uses the original catalog model even if you change the library name. It keeps pictures already assigned to devices and first checks cached pictures. Hover over the picture for source information.
+
+When a lookup is needed, the app sends the model query to public audio storefronts using [Shopify predictive search](https://shopify.dev/docs/api/ajax/reference/predictive-search). It tries Headphone Zone, Headphones.com, HiFiGo, ShenzhenAudio and Linsoul, with Sony World first for Sony models. It downloads matching images from Shopify's CDN and stores PNG files under ~/.local/share/dx5-studio/pictures. No PEQ values, device settings or library files are uploaded.
+
+The product matcher skips accessories and uncertain model names. A match can still have a different color or revision. Use **Manage → Choose picture online…** to retry with a more precise model name, or **Manage → Choose local picture…** to choose a local image. A failed lookup leaves the profile usable and never changes the DAC. Manual devices and TXT imports can use the same menu.
+
+## Choosing a different photo
+
+Open **Manage → Choose picture online…**. Click a thumbnail to inspect it at a larger size. Adjust the search text if needed. Choose **Use picture** to save that photo to this profile or **Cancel** to leave it unchanged. The chooser keeps your current picture available for comparison. **Load more** appears for longer galleries.
+
+New models use store search and [public product galleries](https://shopify.dev/docs/api/ajax/reference/product). Previews are cached temporarily in memory. Only the selected replacement is saved.
+
+## Sound signatures
+
+The library shows stock tuning when measurements are available. Hover over a row or select it for the predicted change with PEQ. **Guide** explains the shapes. These are estimates relative to a target, not listening tests. An EQ-only label describes filter balance when no matching measurements are available.
+
+Each measured profile uses six averages on a logarithmic frequency grid (35–80, 80–180, 220–650, 800–1700, 2000–3800 and 4500–8500 Hz). The app compares bass and treble to the three middle bands after subtracting the reference response. Its descriptive rules use at least 3 dB of emphasis at both ends for V and 1.25 dB for U. W requires bass, central mids and treble to stand out at least 2 dB above their neighboring dips. Other patterns receive labels such as Warm or Relaxed. These thresholds are app heuristics. Preamp changes affect level and do not change the label.
+
+AutoEq imports fetch the measurement CSV alongside the filters and use the catalog's error relative to its own target. If that file is unavailable the PEQ still loads. Squiglink uses a fixed AutoEq in-ear reference with 8 dB bass shelf, so custom bass settings change the predicted sound but leave the stock estimate alone. The orange filter graph shows the EQ adjustment, not the headphone's acoustic response.
+
+## Development and licensing
+
+See [Contributing](CONTRIBUTING.md) for the project layout and hardware-free tests. Follow the [security reporting guide](SECURITY.md) for sensitive issues.
+
+Original DX5 Studio code and documentation are licensed under [GPL-3.0-only](LICENSE). Third-party material retains its own terms. See [third-party notices](NOTICE.md) for data sources and dependencies.
