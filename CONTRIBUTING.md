@@ -22,3 +22,17 @@ Tests use simulated USB state, temporary libraries and generated image and measu
 Add regression tests for changed behavior. Keep live preview separate from persistent writes. Do not weaken destination checks, mute checks, backup or rollback. Describe any hardware tests separately from simulation.
 
 Submit a focused pull request with reproduction steps. Only contribute material you have permission to share under GPL-3.0-only or a compatible license with documented attribution. Keep personal libraries, backups and product photos out of Git.
+
+## Build the Linux AppImage
+
+Use an x86-64 Ubuntu 22.04 build host with Python 3.12. Install the system packages listed in the [release workflow](.github/workflows/appimage.yml), then build from a clean checkout.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r appimage/requirements.txt
+./appimage/build.sh v1.0
+xvfb-run -a dist/DX5-Studio-v1.0-x86_64.AppImage --appimage-extract-and-run --self-test
+```
+
+The build checks the upstream runtime against a pinned SHA-256. If the continuous release changes, verify its provenance and update the pin before rebuilding. The manual release workflow tests the source and the packaged application before creating a release from main.

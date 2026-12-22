@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=DX5 Studio
+Comment=Manage Topping DX5 II equalizer profiles
+Type=Application
+Exec=dx5-studio
+Icon=dx5-studio
+Categories=AudioVideo;Audio;Mixer;
+Terminal=false

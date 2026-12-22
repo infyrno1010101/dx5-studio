@@ -1934,7 +1934,7 @@ class Studio(QWidget):
             break
 
 
-if __name__ == "__main__":
+def main():
     DATA.mkdir(parents=True, exist_ok=True)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -1948,3 +1948,7 @@ if __name__ == "__main__":
     window = Studio()
     window.show()
     sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

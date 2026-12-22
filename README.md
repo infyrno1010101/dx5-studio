@@ -4,7 +4,18 @@
 
 New installations start with an empty library. No personal device list, EQ settings, photos, DAC snapshots or reviewer measurements are distributed.
 
-## Quick start
+## Download for Linux
+
+[Download the latest AppImage](https://github.com/infyrno1010101/dx5-studio/releases/latest) for x86-64 Linux. Select the file ending in `.AppImage` under **Assets**. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.
+
+```bash
+chmod +x DX5-Studio-v1.0-x86_64.AppImage
+./DX5-Studio-v1.0-x86_64.AppImage
+```
+
+If your desktop cannot mount AppImages, run `./DX5-Studio-v1.0-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+
+## Install from source
 
 Use Linux with Python 3.11 or newer, pip, venv and a Qt-compatible desktop. Clone or extract this repository into a permanent directory. From that directory run the following as your normal user.
 

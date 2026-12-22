@@ -1,0 +1,52 @@
+name: Publish Linux AppImage
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag
+        required: true
+        default: v1.0
+permissions:
+  contents: write
+concurrency: appimage-release
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ inputs.version }}
+      OPENBLAS_NUM_THREADS: "1"
+      XDG_DATA_HOME: ${{ github.workspace }}/.ci-data
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools desktop-file-utils xvfb xauth libegl1 libgl1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libxcb-image0 libxcb-randr0
+          python -m venv .venv
+          .venv/bin/python -m pip install -r appimage/requirements.txt
+          .venv/bin/python -m pip check
+      - name: Test and build
+        run: |
+          source .venv/bin/activate
+          QT_QPA_PLATFORM=offscreen python -m unittest -v
+          ./appimage/build.sh "$VERSION"
+      - name: Verify standalone AppImage
+        working-directory: dist
+        run: |
+          file="DX5-Studio-$VERSION-x86_64.AppImage"
+          sha256sum -c "$file.sha256"
+          timeout 120 xvfb-run -a "./$file" --appimage-extract-and-run --self-test
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="dist/DX5-Studio-$VERSION-x86_64.AppImage"
+          gh release create "$VERSION" "$file" "$file.sha256" --target "$GITHUB_SHA" \
+            --title "DX5 Studio $VERSION" --notes-file appimage/release.md

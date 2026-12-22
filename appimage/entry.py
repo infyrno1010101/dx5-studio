@@ -1,0 +1,44 @@
+"""AppImage entry point and hardware-free packaged application check."""
+
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import studio
+
+
+def smoke_test():
+    import hid
+    import numpy as np
+
+    from tuning.fitter import fit
+
+    def offline(*args):
+        raise RuntimeError("Offline self-test")
+
+    with TemporaryDirectory() as folder:
+        studio.DATA = Path(folder)
+        studio.operate = offline
+        app = studio.QApplication([])
+        app.setStyle("Fusion")
+        app.setStyleSheet(studio.STYLE)
+        window = studio.Studio()
+        window.show()
+        window.worker.wait()
+        app.processEvents()
+        assert window.welcome.isVisible() and not window.items
+        assert not studio.QPixmap(str(studio.ROOT / "icon.svg")).isNull()
+        assert callable(hid.enumerate)
+        hz = np.geomspace(20, 20000, 361)
+        trace = np.column_stack((hz, 85 + 5 * np.sin(np.log(hz))))
+        text, _, _ = fit([trace, trace], shape="V-shaped")
+        assert len(studio.parse(text)["bands_left"]) == 10
+        window.close()
+        print("DX5 Studio self-test passed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        smoke_test()
+    else:
+        studio.main()

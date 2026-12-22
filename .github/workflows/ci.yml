@@ -39,5 +39,5 @@ jobs:
         if: matrix.python == '3.14'
         run: |
           .venv/bin/python -m pip install ruff==0.17.8
-          .venv/bin/ruff check *.py tuning/*.py
-          .venv/bin/ruff format --check *.py tuning/*.py
+          .venv/bin/ruff check *.py tuning/*.py appimage/*.py
+          .venv/bin/ruff format --check *.py tuning/*.py appimage/*.py
