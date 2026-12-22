@@ -33,6 +33,21 @@ def smoke_test():
         trace = np.column_stack((hz, 85 + 5 * np.sin(np.log(hz))))
         text, _, _ = fit([trace, trace], shape="V-shaped")
         assert len(studio.parse(text)["bands_left"]) == 10
+        window.change(
+            {"name": "Demo", "kind": "IEM", "photo": "icon.svg", "text": text}, 0
+        )
+        app.processEvents()
+        plot = window.curve
+        assert plot.isVisible() and len(plot.values) == 1801
+        assert not plot.grab().isNull()
+        plot.bands.click()
+        plot.expand.click()
+        app.processEvents()
+        assert not window.scroll.isVisible() and not plot.grab().isNull()
+        assert plot.layers
+        plot.expand.click()
+        assert window.scroll.isVisible()
+        print("Filter response rendering and controls passed")
         window.close()
         print("DX5 Studio self-test passed")
 

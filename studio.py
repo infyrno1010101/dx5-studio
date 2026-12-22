@@ -20,7 +20,6 @@ from PyQt6.QtGui import (
     QFont,
     QIcon,
     QKeySequence,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -55,7 +54,8 @@ import storage
 import tonality
 import tunings
 from community import Catalog, normalize
-from engine import ROOT, match, operate, parse, response, signature
+from engine import ROOT, match, operate, parse, signature
+from response_plot import ResponsePlot
 
 DATA = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "dx5-studio"
 ACCENT = "#ffad65"
@@ -128,53 +128,6 @@ def picture(path, n):
     painter.drawPixmap((n - scaled.width()) // 2, (n - scaled.height()) // 2, scaled)
     painter.end()
     return out
-
-
-class Curve(QWidget):
-    values = ()
-
-    def paintEvent(self, event):
-        if not self.values:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setFont(QFont("Noto Sans", 9))
-        width, h = self.width() - 68, self.height() - 44
-        bound = max(6, math.ceil(max(map(abs, self.values)) / 2) * 2)
-        for i in range(5):
-            y = 12 + i * h / 4
-            p.setPen(QColor("#464d55" if i == 2 else "#30363d"))
-            p.drawLine(43, int(y), 43 + width, int(y))
-            p.setPen(QColor(MUTED))
-            p.drawText(
-                QRectF(0, y - 10, 33, 20),
-                Qt.AlignmentFlag.AlignCenter,
-                f"{bound - i * bound / 2:g}",
-            )
-        for f, t in zip(
-            [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000],
-            ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"],
-        ):
-            x = 43 + width * math.log(f / 20, 1000)
-            p.setPen(QColor("#30363d"))
-            p.drawLine(int(x), 12, int(x), 12 + h)
-            p.setPen(QColor(MUTED))
-            p.drawText(QRectF(x - 20, h + 19, 40, 20), Qt.AlignmentFlag.AlignCenter, t)
-        path = QPainterPath()
-        for i, value in enumerate(self.values):
-            point = QPointF(
-                43 + width * i / (len(self.values) - 1),
-                12 + h * (1 - value / bound) / 2,
-            )
-            (path.lineTo if i else path.moveTo)(point)
-        p.setPen(QPen(QColor(ACCENT), 2.6))
-        p.drawPath(path)
-        path.lineTo(43 + width, h + 12)
-        path.lineTo(43, h + 12)
-        gradient = QLinearGradient(0, 8, 0, h + 15)
-        gradient.setColorAt(0, QColor(255, 155, 70, 90))
-        gradient.setColorAt(1, QColor(255, 155, 70, 0))
-        p.fillPath(path, gradient)
 
 
 class Worker(QThread):
@@ -976,7 +929,7 @@ class Studio(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("DX5 Studio")
-        self.resize(1140, 830)
+        self.resize(1140, min(910, self.screen().availableGeometry().height() - 72))
         self.setMinimumSize(980, 660)
         self.state = None
         self.busy = False
@@ -1157,10 +1110,8 @@ class Studio(QWidget):
             lambda: QMessageBox.information(self, "Sound signatures", tonality.GUIDE),
         )
         sound.addWidget(guide)
-        frame = QFrame()
-        frame.setObjectName("surface")
-        self.chart_frame = frame
-        right.addWidget(frame, 4)
+        self.curve = ResponsePlot()
+        right.addWidget(self.curve, 6)
         self.empty = QFrame()
         self.empty.setObjectName("surface")
         right.addWidget(self.empty, 9)
@@ -1178,18 +1129,10 @@ class Studio(QWidget):
         actions.addWidget(button("Enter filters", self.edit))
         actions.addStretch()
         empty.addStretch()
-        chart = box(frame, True, 15, 5)
-        row = box()
-        chart.addLayout(row)
-        row.addWidget(label("Filter response", 16, "white", True))
-        row.addStretch()
-        row.addWidget(label("dB  /  Hz     •     48 kHz model before preamp", 12))
-        self.curve = Curve()
-        self.curve.setMinimumHeight(142)
-        chart.addWidget(self.curve, 1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         right.addWidget(self.scroll, 5)
+        self.curve.expand.toggled.connect(self.scroll.setHidden)
         self.note = label("Keep playback volume low when switching.", 13)
         root.addWidget(self.note)
         self.populate(0)
@@ -1264,7 +1207,7 @@ class Studio(QWidget):
             self.show_item(idx)
         else:
             self.item = self.view = self.profile = self.pending_preview = None
-            for panel in (self.sound, self.empty, self.chart_frame, self.scroll):
+            for panel in (self.sound, self.empty, self.curve, self.scroll):
                 panel.hide()
             self.up.setEnabled(False)
             self.down.setEnabled(False)
@@ -1345,8 +1288,8 @@ class Studio(QWidget):
                 stage, shape, plain = tones[j]
                 tag.setText(f"{stage}  ·  {shape}")
                 desc.setText(plain)
-        self.chart_frame.setVisible(bool(p))
-        self.scroll.setVisible(bool(p))
+        self.curve.setVisible(bool(p))
+        self.scroll.setVisible(bool(p) and not self.curve.expand.isChecked())
         self.empty.setVisible(not p)
         self.info.setToolTip(self.item.get("source", ""))
         if not p:
@@ -1357,8 +1300,7 @@ class Studio(QWidget):
         self.info.setText(
             f"{tunings.title(self.view)}   •   Preamp  {p['preamp_left']:+.1f} dB      •      {len(bands)} bands      •      L + R"
         )
-        self.curve.values = list(response(bands))
-        self.curve.update()
+        self.curve.set_bands(bands)
         inner = QWidget()
         inner.setObjectName("inner")
         table = box(inner, True, 7, 1)

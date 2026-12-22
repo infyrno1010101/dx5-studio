@@ -6,14 +6,14 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Linux
 
-[Download the latest AppImage](https://github.com/infyrno1010101/dx5-studio/releases/latest) for x86-64 Linux. Select the file ending in `.AppImage` under **Assets**. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.1.
+[Download the latest AppImage](https://github.com/infyrno1010101/dx5-studio/releases/latest) for x86-64 Linux. Select the file ending in `.AppImage` under **Assets**. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.2.
 
 ```bash
-chmod +x DX5-Studio-v1.0.1-x86_64.AppImage
-./DX5-Studio-v1.0.1-x86_64.AppImage
+chmod +x DX5-Studio-v1.0.2-x86_64.AppImage
+./DX5-Studio-v1.0.2-x86_64.AppImage
 ```
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.1-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.2-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source
 
@@ -27,6 +27,12 @@ Use Linux with Python 3.11 or newer, pip, venv and a Qt-compatible desktop. Clon
 The installer downloads dependencies from PyPI into `.venv` and adds a per-user applications menu entry. It uses this checkout directly. To update a clone, close the app, run `git pull --ff-only` and rerun `./install.sh`. To uninstall, remove the `dx5-studio.desktop` launcher from `$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`). Keep a copy of your library and any backups before removing the checkout.
 
 The library works offline without a DAC. For playback, connect the DX5 II by USB and close other controllers. If it stays offline, check your distribution’s USB HID permissions for your desktop user, reconnect and click **Refresh**. Avoid running the GUI as root.
+
+## Inspect the filter response
+
+The graph shows the combined EQ gain from 20 Hz to 20 kHz, modeled at 48 kHz before preamp. Hover to read the gain at a frequency. Click to pin that frequency while switching tunings, then click again or press Esc to release it.
+
+Use **Bands** to see how each active filter contributes to the curve. The expand button hides the table for a larger view. Both controls leave playback unchanged.
 
 ## Compare tunings
 
