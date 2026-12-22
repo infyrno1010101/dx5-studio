@@ -8,9 +8,12 @@ mkdir -p build dist
 work=$(mktemp -d "$PWD/build/appimage.XXXXXXXX")
 app="$work/AppDir"
 image="DX5-Studio-$version-x86_64.AppImage"
-# Pin the runtime bytes. Review a new upstream checksum if continuous changes.
-curl -fsSL --retry 3 -o "$work/runtime" https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
-echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $work/runtime" | sha256sum -c -
+# Verify upstream bytes before changing the embedded one-byte extraction policy.
+curl -fsSL --retry 3 -o "$work/runtime" https://github.com/VHSgunzo/uruntime/releases/download/v0.8.5/uruntime-appimage-squashfs-lite-x86_64
+echo "95fcae18298788ee08e8fc29c4e33ac85dcd2b01fb631dda33d60b8ab8e5b4a5  $work/runtime" | sha256sum -c -
+# Mount where possible, otherwise extract and run regardless of image size.
+sed -i 's/URUNTIME_EXTRACT=3/URUNTIME_EXTRACT=2/' "$work/runtime"
+grep -aq 'URUNTIME_EXTRACT=2' "$work/runtime"
 python -m PyInstaller --clean --noconfirm --onedir --name dx5-studio \
   --paths . --distpath "$work/dist" --workpath "$work/build" --specpath "$work" \
   --add-data "$PWD/icon.svg:." --add-data "$PWD/assets/AutoEq-in-ear.csv:assets" \
@@ -18,6 +21,8 @@ python -m PyInstaller --clean --noconfirm --onedir --name dx5-studio \
   --hidden-import PyQt6.QtSvg --hidden-import hid appimage/entry.py
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/dx5-studio"
 mv "$work/dist/dx5-studio" "$app/usr/lib"
+# The fontconfig parser must match the desktop's /etc/fonts configuration.
+find "$app/usr/lib/_internal" -name 'libfontconfig.so*' -exec mv -t "$work" -- {} +
 ln -s ../lib/dx5-studio "$app/usr/bin/dx5-studio"
 ln -s usr/lib/dx5-studio "$app/AppRun"
 cp appimage/dx5-studio.desktop "$app/"
@@ -25,7 +30,7 @@ desktop-file-validate "$app/dx5-studio.desktop"
 cp icon.svg "$app/dx5-studio.svg"
 ln -s dx5-studio.svg "$app/.DirIcon"
 doc="$app/usr/share/doc/dx5-studio"
-cp LICENSE README.md NOTICE.md assets/AutoEq-LICENSE.txt "$doc/"
+cp LICENSE README.md NOTICE.md appimage/uruntime-LICENSE.txt assets/AutoEq-LICENSE.txt "$doc/"
 python -m pip freeze > "$doc/dependencies.txt"
 python - "$doc" <<'PY'
 import importlib.metadata as metadata
