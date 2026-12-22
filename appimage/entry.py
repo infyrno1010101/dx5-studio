@@ -104,10 +104,49 @@ def smoke_test():
         window.change(studio.tunings.append(window.item, extra), 0)
         app.processEvents()
         plot.compare.click()
-        assert not plot.grab().isNull() and plot.visible_keys == ("Original", "AutoEQ")
-        assert plot.active_key == "AutoEQ" and window.item["text"] == text
+        assert not plot.grab().isNull() and plot.visible_keys == (
+            "Original",
+            "V",
+            "U",
+            "W",
+            extra["tuning"],
+        )
+        assert plot.active_key == extra["tuning"] and window.item["text"] == text
         assert window.pending_preview is None
+        plot.legend[extra["tuning"]].click()
+        assert plot.visible_keys == ("Original", "V", "U", "W")
+        plot.legend[extra["tuning"]].click()
+        window.select_tuning(0)
+        plot.grab()
+        assert extra["tuning"] in plot.visible_keys and plot.active_key == "Original"
         print("Preamp and AutoEQ comparison passed")
+        extras = [extra]
+        for source, hz in [("Second", 400), ("Demo", 2000)]:
+            variant = studio.tunings.autoeq_variant(
+                window.item,
+                sample.replace("1000 Hz", f"{hz} Hz"),
+                source,
+                "https://example.org/demo",
+            )
+            extras.append(variant)
+            window.change(studio.tunings.append(window.item, variant), 0)
+        app.processEvents()
+        plot.grab()
+        names = tuple(v["tuning"] for v in extras)
+        assert plot.visible_keys == ("Original", "V", "U", "W", *names)
+        assert len({plot.colors[k] for k in plot.visible_keys}) == 7
+        plot.pin = 900
+        for key in ("Original", "V", "U", "W"):
+            plot.legend[key].click()
+        assert plot.visible_keys == names
+        plot.legend[names[1]].click()
+        window.select_tuning(0)
+        app.processEvents()
+        assert not plot.grab().isNull() and plot.visible_keys == (names[0], names[2])
+        assert plot.pin == 900 and window.pending_preview is None
+        plot.legend[names[1]].click()
+        assert plot.visible_keys == names
+        print("Multi-AutoEQ comparison passed")
         transfer = studio.transfer
         example = studio.DATA / "sample.png"
         assert studio.QPixmap(str(studio.ROOT / "icon.svg")).save(str(example))
@@ -120,7 +159,7 @@ def smoke_test():
         assert (dest / "manual-preview").exists()
         assert Path(items[0]["photo"]).read_bytes() == example.read_bytes()
         assert items[0]["text"] == text
-        assert items[0]["tunings"][-1] == extra
+        assert items[0]["tunings"][-3:] == extras
         print("Portable library self-test passed")
         window.close()
         print("DX5 Studio self-test passed")

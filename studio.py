@@ -1274,6 +1274,16 @@ class Studio(QWidget):
             title = tunings.title(variant)
             position = positions.get(title) if idx else 0
             if position is None or position in visible:
+                if preset and variant.get("signature") == "AutoEq":
+                    # Use the full saved name, including any duplicate-source suffix.
+                    curve_name = (
+                        title if title.startswith("AutoEQ · ") else "AutoEQ · " + title
+                    )
+                    while curve_name in comparison:
+                        curve_name += " (2)"
+                    comparison[curve_name] = preset["bands_left"]
+                    if idx == selected:
+                        active_key = curve_name
                 action = self.extra_menu.addAction((title + status).replace("&", "&&"))
                 action.setCheckable(True)
                 action.setChecked(idx == selected)
@@ -1293,16 +1303,6 @@ class Studio(QWidget):
         for position, key in enumerate(self.tuning_buttons):
             key.setVisible(position in visible)
         self.more_tunings.setVisible(bool(self.extra_menu.actions()))
-        if (
-            active_key is None
-            and variants[selected].get("signature") == "AutoEq"
-            and variants[selected]["text"].strip()
-            and "Original" in comparison
-        ):
-            return {
-                "Original": comparison["Original"],
-                "AutoEQ": profile(variants[selected])["bands_left"],
-            }, "AutoEQ"
         return comparison, active_key
 
     def show_item(self, i):

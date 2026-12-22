@@ -147,3 +147,51 @@ class PlotTests(unittest.TestCase):
         self.assertEqual(p.pin, 976)
         self.assertFalse(p.grab().isNull())
         self.assertEqual(p.legend["W"].geometry().right() + 1, p.plot_rect().right())
+
+    def test_multiple_autoeq_curves(self):
+        p = self.plot
+        names = (
+            "Original",
+            "V",
+            "U",
+            "W",
+            "AutoEQ · One",
+            "AutoEQ · Two",
+            "AutoEQ · One 2",
+        )
+        sources = {
+            key: [dict(self.bands[0], gain_db=i - 3)] for i, key in enumerate(names)
+        }
+        p.set_bands(sources["U"], sources, "U")
+        p.compare.click()
+        p.pin = 777
+        p.grab()
+        self.assertEqual(p.visible_keys, names)
+        self.assertEqual(len(set(p.colors.values())), 7)
+        cache = p.curves
+        for width in (550, 950):
+            p.resize(width, 380)
+            p.grab()
+            for i, key in enumerate(names):
+                button = p.legend[key]
+                self.assertTrue(button.isVisible())
+                self.assertLess(button.geometry().bottom(), p.plot_rect().top())
+                for other in names[:i]:
+                    self.assertFalse(
+                        button.geometry().intersects(p.legend[other].geometry())
+                    )
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                self.assertEqual(p.visible_keys, tuple(k for k in names if k != key))
+                button.click()
+        for key in names[:4]:
+            p.legend[key].click()
+        p.set_bands(sources[names[-1]], sources, names[-1])
+        p.grab()
+        self.assertIs(p.curves, cache)
+        self.assertEqual(p.visible_keys, names[4:])
+        self.assertEqual(p.pin, 777)
+        self.assertEqual(p.lead, names[-1])
+        p.set_bands(sources["V"], dict(list(sources.items())[:4]), "V")
+        p.grab()
+        self.assertEqual(p.visible_keys, names[:4])
+        self.assertEqual(p.extra_rows, 0)

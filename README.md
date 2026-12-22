@@ -6,7 +6,7 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Windows 11 x64
 
-[Download the v1.0.7 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.7/DX5-Studio-v1.0.7-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.7/DX5-Studio-v1.0.7-Windows-x64-Setup.exe.sha256)
+[Download the v1.0.8 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
 
@@ -14,16 +14,16 @@ See the [Windows guide](windows/README.md) for storage, removal and build instru
 
 ## Download for Linux
 
-[Download the v1.0.7 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.7/DX5-Studio-v1.0.7-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.7.
+[Download the v1.0.8 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.8/DX5-Studio-v1.0.8-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.8.
 
 ```bash
-chmod +x DX5-Studio-v1.0.7-x86_64.AppImage
-./DX5-Studio-v1.0.7-x86_64.AppImage
+chmod +x DX5-Studio-v1.0.8-x86_64.AppImage
+./DX5-Studio-v1.0.8-x86_64.AppImage
 ```
 
 Check the lower-right corner of the main window to confirm which version is running.
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.7-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.8-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source on Linux
 
@@ -50,13 +50,13 @@ This private, unencrypted file includes device order, selected device, named tun
 
 ## Inspect the filter response
 
-Use **Manage → Add AutoEQ tuning…** to save a separate correction for the current device. Confirm the model and measurement source. The app preserves the downloaded filters, lowers the preamp if needed for 1 dB of modeled headroom, and records the source and original preamp in the tuning text. Select the saved tuning under **More** and enable **Compare** to overlay it with Original.
+Use **Manage → Add AutoEQ tuning…** to save a separate correction for the current device. Confirm the model and measurement source. The app preserves the downloaded filters, lowers the preamp if needed for 1 dB of modeled headroom, and records the source and original preamp in the tuning text. Enable **Compare** to see all saved AutoEQ curves for this device alongside Original, V, U and W. The AutoEQ row uses each source or saved name. Click a name to hide or restore that curve. To select an AutoEQ tuning for playback, use **More**.
 
 The profile details flag preamps outside the preferred −8 to −1 dB range or below 1 dB of modeled headroom. Headroom uses the combined enabled filters from 10 Hz to 20 kHz at six sample rates. Some boosts need more attenuation than −8 dB. Existing tunings stay unchanged.
 
 The graph shows the combined EQ gain from 20 Hz to 20 kHz, modeled at 48 kHz before preamp. Hover to read the gain at a frequency. Click to pin that frequency while switching tunings, then click again or press Esc to release it.
 
-Select **Compare** to overlay saved quick tunings on one scale. Original is cyan, V is orange, U is mint and W is violet. The selected curve has a brighter edge and a mesh in 3D. Hover or pin a frequency to read every gain before preamp. Click a name or reading inside the graph to hide that curve. Click its dimmed label to restore it. At least one curve stays visible. If you hide the selected tuning, the first visible curve takes over the mesh and peak reading. This leaves playback and any pinned frequency unchanged. Compare appears when at least two quick tunings are available and one is selected. Switching between **Compare** and **Bands** only changes the display.
+Select **Compare** to overlay saved quick tunings on one scale. Original is cyan, V is orange, U is mint and W is violet. The selected curve has a brighter edge and a mesh in 3D. Hover or pin a frequency to read every gain before preamp. Click a name or reading inside the graph to hide that curve. Click its dimmed label to restore it. At least one curve stays visible. If you hide the selected tuning, the first visible curve takes over the mesh and peak reading. This leaves playback and any pinned frequency unchanged. Compare appears when at least two quick or AutoEQ tunings are available and one is selected. Switching between **Compare** and **Bands** only changes the display.
 
 The bright front edge gives the gain at each frequency. The mesh behind it adds depth to that same curve. Select **3D** to toggle the mesh without changing the filters or the pinned reading.
 

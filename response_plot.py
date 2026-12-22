@@ -47,8 +47,16 @@ TUNING_COLORS = {
     "V": "#ffad55",
     "U": "#63efaa",
     "W": "#ee91ff",
-    "AutoEQ": "#ffad55",
 }
+AUTOEQ_COLORS = ("#ff7187", "#ffea75", "#979aff", "#43e4db", "#ff92cf", "#acf478")
+
+
+def autoeq_color(index):
+    if index < len(AUTOEQ_COLORS):
+        return AUTOEQ_COLORS[index]
+    return QColor.fromHsvF((index * 0.618033989) % 1, 0.62, 1).name()
+
+
 N = 1801
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -156,7 +164,7 @@ class CurveButton(QPushButton):
         name = self.text()
         visible = self.isChecked()
         primary = name == plot.lead
-        color = QColor(TUNING_COLORS[name] if visible else "#99a8ba")
+        color = QColor(plot.colors[name] if visible else "#99a8ba")
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cell = QRectF(self.rect())
@@ -169,19 +177,24 @@ class CurveButton(QPushButton):
         if self.hasFocus():
             p.setPen(color)
             p.drawRect(cell.adjusted(1, 1, -1, -1))
-        text = name
+        title = name.removeprefix("AutoEQ · ")
+        suffix = "  ·  Hidden"
         if visible and name in plot.curves:
-            text += "  " + db(plot.curves[name][plot.reading_index()])
-        elif not visible:
-            text += "  ·  Hidden"
-        label(
-            p,
-            cell.adjusted(16, 0, -2, 0),
-            text,
-            color,
-            10 if cell.width() < 135 else 12,
-            700 if primary else 600,
+            suffix = "  " + db(plot.curves[name][plot.reading_index()])
+        font = QFont(FONT)
+        font.setPixelSize(
+            10 if cell.width() < 135 else 11 if cell.width() < 190 else 12
         )
+        font.setWeight(QFont.Weight.Bold if primary else QFont.Weight.DemiBold)
+        p.setFont(font)
+        metrics = p.fontMetrics()
+        room = self.width() - 22 - metrics.horizontalAdvance(suffix)
+        text = (
+            metrics.elidedText(title, Qt.TextElideMode.ElideMiddle, max(0, room))
+            + suffix
+        )
+        p.setPen(color)
+        p.drawText(cell.adjusted(16, 0, -2, 0), CENTER, text)
         # Keep the visibility indicator beside its label in expanded views.
         dot_x = max(6, (cell.width() - p.fontMetrics().horizontalAdvance(text)) / 2 - 4)
         p.setPen(QPen(color, 1.4))
@@ -216,9 +229,13 @@ class ResponsePlot(QWidget):
             "Compare saved tunings at the same frequency without changing playback",
         )
         self.sources = {}
+        self.curves = {}
+        self.peaks = {}
         self.visible_keys = ()
         self.lead = None
-        self.legend = {name: CurveButton(self, name) for name in TUNING_COLORS}
+        self.legend = {}
+        self.colors = {}
+        self.extra_rows = 0
         self.compare.hide()
         self.compare.toggled.connect(lambda on: self.switch_mode(on, self.bands))
         self.bands.toggled.connect(lambda on: self.switch_mode(on, self.compare))
@@ -237,12 +254,24 @@ class ResponsePlot(QWidget):
 
     def position_legend(self):
         rect = self.plot_rect()
-        for i, name in enumerate(self.sources):
-            width = rect.width() / len(self.sources)
-            left = round(i * width)
-            self.legend[name].setGeometry(
-                int(rect.left()) + left, 52, round((i + 1) * width) - left, 26
-            )
+        quick = [key for key in self.sources if key in TUNING_COLORS]
+        extras = [key for key in self.sources if key not in TUNING_COLORS]
+        columns = max(1, int(rect.width() // 163))
+        rows = [quick] + [
+            extras[i : i + columns] for i in range(0, len(extras), columns)
+        ]
+        self.extra_rows = len(rows) - 1 if self.compare.isChecked() else 0
+        self.setMinimumHeight(228 + self.extra_rows * 26)
+        for row, names in enumerate(rows):
+            for i, name in enumerate(names):
+                width = rect.width() / len(names)
+                left = round(i * width)
+                self.legend[name].setGeometry(
+                    int(rect.left()) + left,
+                    52 + row * 26,
+                    round((i + 1) * width) - left,
+                    26,
+                )
 
     def refresh_legend(self):
         # Keep visibility separate from the playback selection, even when
@@ -269,7 +298,7 @@ class ResponsePlot(QWidget):
             )
             action = "Hide" if button.isChecked() else "Show"
             button.setToolTip(
-                "Show another curve first"
+                f"{name} • Show another curve first"
                 if last
                 else f"{action} {name} without changing playback"
             )
@@ -289,24 +318,34 @@ class ResponsePlot(QWidget):
     def switch_mode(self, enabled, other):
         if enabled:
             other.setChecked(False)
+        self.position_legend()
         self.refresh_legend()
 
     def set_bands(self, bands, comparison=None, active_key=None):
         self.active_key = active_key
-        self.sources = {
-            name: comparison[name]
-            for name in TUNING_COLORS
-            if comparison and name in comparison
+        comparison = comparison or {}
+        extras = [key for key in comparison if key not in TUNING_COLORS]
+        self.colors = {
+            **TUNING_COLORS,
+            **{name: autoeq_color(i) for i, name in enumerate(extras)},
         }
-        self.curves = {}
-        self.peaks = {}
+        sources = {name: comparison[name] for name in self.colors if name in comparison}
+        if list(sources.items()) != list(self.sources.items()):
+            # Reuse curves while switching playback, but never reuse a different device's measurements.
+            self.curves = {}
+            self.peaks = {}
+            for button in self.legend.values():
+                button.hide()
+                button.deleteLater()
+            self.legend = {name: CurveButton(self, name) for name in sources}
+        self.sources = sources
         available = active_key in self.sources and len(self.sources) > 1
         self.compare.setVisible(available)
         if not available:
             self.compare.setChecked(False)
         self.position_legend()
         self.refresh_legend()
-        self.values = tuple(response(bands, N))
+        self.values = self.curves.get(active_key) or tuple(response(bands, N))
         self.peak = max(range(N), key=self.values.__getitem__)
         self.flat = max(self.values) - min(self.values) < 0.005
         self.cache = None
@@ -320,7 +359,8 @@ class ResponsePlot(QWidget):
         self.update()
 
     def plot_rect(self):
-        return QRectF(50, 80, self.width() - 81, self.height() - 118)
+        offset = self.extra_rows * 26
+        return QRectF(50, 80 + offset, self.width() - 81, self.height() - 118 - offset)
 
     def index_at(self, pos):
         rect = self.plot_rect()
@@ -419,7 +459,7 @@ class ResponsePlot(QWidget):
         tag = (
             "PINNED" if self.pin is not None else "PROBE" if idx is not None else "PEAK"
         )
-        tone = QColor(TUNING_COLORS[self.lead]) if comparing else accent(at / (N - 1))
+        tone = QColor(self.colors[self.lead]) if comparing else accent(at / (N - 1))
         controls = 194 if self.compare.isHidden() else 280
         compact = w - controls < 451
         offset = 15 if compact else 49
@@ -536,7 +576,7 @@ class ResponsePlot(QWidget):
             pos = QPointF(x, y(self.curves[name][at]))
             radius = 5 if name == self.lead else 3.4
             p.setPen(QPen(QColor("#08111d"), 1.5))
-            p.setBrush(QColor(TUNING_COLORS[name]))
+            p.setBrush(QColor(self.colors[name]))
             p.drawEllipse(pos, radius, radius)
             if name == self.lead:
                 p.setPen(Qt.PenStyle.NoPen)
@@ -565,6 +605,9 @@ class ResponsePlot(QWidget):
         p.fillRect(QRectF(16, 51, self.width() - 32, 1), QColor("#384451"))
         label(p, QRectF(3, 53, 37, 24), "dB", "#acbbca", 11, 600, RIGHT)
         comparing = self.compare.isChecked()
+        if self.extra_rows:
+            label(p, QRectF(1, 79, 46, 24), "AutoEQ", "#c3cede", 10, 600)
+            p.fillRect(QRectF(left, 78, rect.width(), 1), QColor("#384451"))
         for low, high, name in () if comparing else REGIONS:
             mid = (x(low) + x(high)) / 2
             tint = accent(fraction(math.sqrt(low * high))).lighter(112)
@@ -626,12 +669,12 @@ class ResponsePlot(QWidget):
                     paths[self.lead],
                     y,
                     False,
-                    TUNING_COLORS[self.lead],
+                    self.colors[self.lead],
                     lead_values,
                 )
             for name in sorted(paths, key=lambda k: k == self.lead):
                 active = name == self.lead
-                color = QColor(TUNING_COLORS[name])
+                color = QColor(self.colors[name])
                 color.setAlpha(42 if active else 24)
                 p.strokePath(paths[name], QPen(color, 7 if active else 5))
                 p.strokePath(
