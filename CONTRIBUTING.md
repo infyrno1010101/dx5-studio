@@ -31,8 +31,8 @@ Use an x86-64 Ubuntu 22.04 build host with Python 3.12. Install the system packa
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r appimage/requirements.txt
-./appimage/build.sh v1.0.3
-xvfb-run -a dist/DX5-Studio-v1.0.3-x86_64.AppImage --appimage-extract-and-run --self-test
+./appimage/build.sh v1.0.4
+xvfb-run -a dist/DX5-Studio-v1.0.4-x86_64.AppImage --appimage-extract-and-run --self-test
 ```
 
 The build checks the upstream runtime against a pinned SHA-256. When upgrading uruntime, verify the release digest and extraction policy before updating the pin. Test both normal launch and explicit extraction. The manual release workflow tests the source and the packaged application before creating a release from main.

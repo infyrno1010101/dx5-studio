@@ -31,3 +31,4 @@ build/
 /assets/*.json
 /assets/*INDEX*
 /tuning/*.csv
+*.dx5lib

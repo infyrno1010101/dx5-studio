@@ -1,16 +1,16 @@
-name: Publish Linux AppImage
+name: Publish Linux and Windows
 on:
   workflow_dispatch:
     inputs:
       version:
         description: Release tag
         required: true
-        default: v1.0.3
+        default: v1.0.4
 permissions:
-  contents: write
+  contents: read
 concurrency: appimage-release
 jobs:
-  release:
+  linux:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 25
@@ -46,15 +46,84 @@ jobs:
           check_launch() {
             timeout 120 xvfb-run -a "./$file" "$@" --self-test 2>&1 | tee launch.log
             grep -Fxq "Native footer $VERSION" launch.log
+            grep -Fxq 'Portable library self-test passed' launch.log
             grep -q 'DX5 Studio self-test passed' launch.log
             if grep -Ei 'Fontconfig (warning|error)' launch.log; then exit 1; fi
           }
           check_launch
           check_launch --appimage-extract-and-run
-      - name: Publish verified release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.AppImage*
+          if-no-files-found: error
+  windows-build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build Windows x64 installer
+        run: |
+          test "$VERSION" = "$(cat VERSION)"
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld nsis libarchive-tools imagemagick librsvg2-bin
+          python -m pip install uv
+          ./windows/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/windows/*.exe*
+          if-no-files-found: error
+  windows-test:
+    needs: windows-build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: packages
+      - name: Test Windows installation, library transfer and removal
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $file = (Resolve-Path "packages/DX5-Studio-$version-Windows-x64-Setup.exe").Path
+          $expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+          if ((Get-FileHash $file).Hash -ne $expected) { throw "Installer SHA-256 mismatch" }
+          ./windows/test-installer.ps1 -File $file -Version $version
+  publish:
+    needs: [linux, windows-test]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish both verified packages
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: packages
         run: |
-          file="dist/DX5-Studio-$VERSION-x86_64.AppImage"
-          gh release create "$VERSION" "$file" "$file.sha256" --target "$GITHUB_SHA" \
-            --title "DX5 Studio $VERSION" --notes-file appimage/release.md
+          linux="DX5-Studio-$VERSION-x86_64.AppImage"
+          windows="DX5-Studio-$VERSION-Windows-x64-Setup.exe"
+          sha256sum -c "$linux.sha256" "$windows.sha256"
+          gh release create "$VERSION" "$linux" "$linux.sha256" "$windows" "$windows.sha256" \
+            --target "$GITHUB_SHA" --title "DX5 Studio $VERSION" --notes-file ../appimage/release.md

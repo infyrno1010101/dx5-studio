@@ -62,6 +62,19 @@ def smoke_test():
         plot.expand.click()
         assert window.scroll.isVisible()
         print("Filter response rendering and controls passed")
+        transfer = studio.transfer
+        example = studio.DATA / "sample.png"
+        assert studio.QPixmap(str(studio.ROOT / "icon.svg")).save(str(example))
+        demo = dict(window.item, photo=str(example))
+        package = studio.DATA / "demo.dx5lib"
+        transfer.save(package, transfer.snapshot([demo], 0, False))
+        imported = transfer.load(package)
+        dest = studio.DATA / "other"
+        items, _ = transfer.restore(dest, imported, [], -1)
+        assert (dest / "manual-preview").exists()
+        assert Path(items[0]["photo"]).read_bytes() == example.read_bytes()
+        assert items[0]["text"] == text
+        print("Portable library self-test passed")
         window.close()
         print("DX5 Studio self-test passed")
 

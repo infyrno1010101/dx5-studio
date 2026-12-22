@@ -8,6 +8,7 @@ from PyQt6.QtCore import (
     QLockFile,
     QPointF,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QThread,
@@ -47,6 +48,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+import library_transfer as transfer
 import photos
 import squig
 import storage
@@ -964,7 +966,14 @@ class Studio(QWidget):
         left = box(side, True, gap=12)
         row = box()
         left.addLayout(row)
-        row.addWidget(label("Library", 18, "white", True))
+        library_button = button("Library")
+        library_button.setToolTip("Export or import your entire library")
+        library_menu = QMenu(library_button)
+        self.export_action = library_menu.addAction("Export entire library…")
+        self.export_action.triggered.connect(self.export_library)
+        library_menu.addAction("Import library…").triggered.connect(self.import_library)
+        library_button.setMenu(library_menu)
+        row.addWidget(library_button)
         row.addWidget(label("Drag to reorder", 12))
         row.addStretch()
         self.up = button("↑", lambda: self.reorder(-1))
@@ -1016,6 +1025,13 @@ class Studio(QWidget):
         actions.addWidget(button("AutoEq", lambda: self.community()))
         actions.addWidget(button("Squiglink", lambda: self.squiglink()))
         actions.addStretch()
+        restore_row = box()
+        welcome.addLayout(restore_row)
+        restore_row.addWidget(button("Import library…", self.import_library))
+        restore_row.addWidget(
+            label("Restore devices, pictures, tunings and settings.", 12)
+        )
+        restore_row.addStretch()
         welcome.addStretch()
         self.hero = QWidget()
         hero = box(self.hero, gap=20)
@@ -1202,6 +1218,7 @@ class Studio(QWidget):
             title.setToolTip(item["name"])
             column.addWidget(title)
             self.list.setItemWidget(entry, w)
+        self.export_action.setEnabled(bool(self.items))
         self.welcome.setVisible(not self.items)
         self.hero.setVisible(bool(self.items))
         idx = max(0, min(idx, len(self.items) - 1)) if self.items else -1
@@ -1492,6 +1509,99 @@ class Studio(QWidget):
                 Path(path).write_text(text, encoding="utf-8")
             except OSError as e:
                 QMessageBox.warning(self, "Save failed", str(e))
+
+    def transfer_ready(self):
+        if self.busy or self.photo_jobs:
+            QMessageBox.information(
+                self,
+                "Library",
+                "Wait for the DAC or picture downloads to finish, then try again.",
+            )
+            return False
+        return True
+
+    def export_library(self):
+        if not self.items or not self.transfer_ready():
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export entire library",
+            str(Path.home() / "DX5 Studio Library.dx5lib"),
+            "DX5 Studio library (*.dx5lib)",
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if path.suffix.lower() != ".dx5lib":
+            path = Path(filename + ".dx5lib")
+            if (
+                path.exists()
+                and QMessageBox.question(
+                    self,
+                    "Replace export?",
+                    str(path),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+        try:
+            library = transfer.snapshot(
+                self.items, self.list.currentRow(), self.auto_preview.isChecked()
+            )
+            transfer.save(path, library)
+        except (ValueError, OSError, ArithmeticError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Library exported",
+            f"{library.summary()}\n\n{path}\n\nCopy this private file to the other computer and choose Library → Import library.",
+        )
+
+    def import_library(self):
+        if not self.transfer_ready():
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Import library", "", "DX5 Studio library (*.dx5lib)"
+        )
+        if not filename:
+            return
+        try:
+            library = transfer.load(Path(filename))
+            message = library.summary()
+            if self.items:
+                message += f"\n\nReplace your {len(self.items)} local devices? A backup will be saved first."
+            else:
+                message += "\n\nImport this library and its settings?"
+            message += "\nNo DAC settings or slots will be changed."
+            if (
+                QMessageBox.question(
+                    self,
+                    "Import library",
+                    message,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            self.items, backup = transfer.restore(
+                DATA, library, self.items, self.list.currentRow()
+            )
+        except (ValueError, OSError, ArithmeticError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+            return
+        self.first = False
+        self.pending_preview = None
+        with QSignalBlocker(self.auto_preview):
+            self.auto_preview.setChecked(library.auto)
+        self.populate(library.row)
+        message = library.summary()
+        if backup:
+            message += f"\n\nPrevious library saved to\n{backup}"
+        QMessageBox.information(self, "Library imported", message)
 
     def export(self):
         if not self.profile:

@@ -31,13 +31,14 @@ cp -r "$qt"/Qt6/plugins/{platforms,iconengines,styles,networkinformation} "$plug
 mkdir -p "$plugins"/{imageformats,tls}
 cp "$qt"/Qt6/plugins/imageformats/q{gif,ico,jpeg,svg,tiff,webp}.dll "$plugins/imageformats/"
 cp "$qt"/Qt6/plugins/tls/qschannelbackend.dll "$plugins/tls/"
-cp app_paths.py community.py engine.py photos.py response_plot.py squig.py storage.py studio.py tonality.py tunings.py VERSION icon.svg LICENSE README.md NOTICE.md "$app/"
+cp app_paths.py library_transfer.py community.py engine.py photos.py response_plot.py squig.py storage.py studio.py tonality.py tunings.py VERSION icon.svg LICENSE README.md NOTICE.md "$app/"
 cp appimage/entry.py "$app/dx5launch.py"
 cp assets/AutoEq-{in-ear.csv,LICENSE.txt} "$app/assets/"
 cp tuning/fitter.py "$app/tuning/"
 # Keep the VC runtime beside the executable for native extension loading.
 cp "$qt"/Qt6/bin/{msvcp140*,concrt140,vcruntime140*}.dll "$app/"
-XDG_CONFIG_HOME="$work" XDG_CACHE_HOME="$work" magick -background none -density 192 icon.svg -define icon:auto-resize=256,128,64,48,32,16 "$work/icon.ico"
+renderer=$(command -v magick || command -v convert)
+XDG_CONFIG_HOME="$work" XDG_CACHE_HOME="$work" "$renderer" -background none -density 192 icon.svg -define icon:auto-resize=256,128,64,48,32,16 "$work/icon.ico"
 printf '1 ICON "%s/icon.ico"\n' "$work" > "$work/icon.rc"
 llvm-rc /no-preprocess /fo "$work/icon.res" "$work/icon.rc"
 implib() {

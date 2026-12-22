@@ -6,24 +6,24 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Windows 11 x64
 
-[Download the v1.0.3 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-x64-Setup.exe.sha256)
+[Download the v1.0.4 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.4/DX5-Studio-v1.0.4-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.4/DX5-Studio-v1.0.4-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
 
-See the [Windows guide](windows/README.md) for storage, removal and build instructions. For the original Windows build use the [Windows source ZIP](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.3/DX5-Studio-v1.0.3-Windows-source.zip). The v1.0.3 tag predates the Windows port.
+See the [Windows guide](windows/README.md) for storage, removal and build instructions.
 
 ## Download for Linux
 
-[Download the latest AppImage](https://github.com/infyrno1010101/dx5-studio/releases/latest) for x86-64 Linux. Select the file ending in `.AppImage` under **Assets**. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.3.
+[Download the v1.0.4 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.4/DX5-Studio-v1.0.4-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.4.
 
 ```bash
-chmod +x DX5-Studio-v1.0.3-x86_64.AppImage
-./DX5-Studio-v1.0.3-x86_64.AppImage
+chmod +x DX5-Studio-v1.0.4-x86_64.AppImage
+./DX5-Studio-v1.0.4-x86_64.AppImage
 ```
 
 Check the lower-right corner of the main window to confirm which version is running.
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.3-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.4-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source on Linux
 
@@ -37,6 +37,16 @@ Use Linux with Python 3.11 or newer, pip, venv and a Qt-compatible desktop. Clon
 The installer downloads dependencies from PyPI into `.venv` and adds a per-user applications menu entry. It uses this checkout directly. To update a clone, close the app, run `git pull --ff-only` and rerun `./install.sh`. To uninstall, remove the `dx5-studio.desktop` launcher from `$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`). Keep a copy of your library and any backups before removing the checkout.
 
 The library works offline without a DAC. For playback, connect the DX5 II by USB and close other controllers. If it stays offline, check your distribution’s USB HID permissions for your desktop user, reconnect and click **Refresh**. Avoid running the GUI as root.
+
+## Move a library between computers
+
+Use a build with the **Library** menu on both computers (v1.0.4 or later). The v1.0.3 packages do not read these files.
+
+1. On the first computer, choose **Library → Export entire library…**. Save the single `.dx5lib` file and copy it to the new computer without unpacking it.
+2. On the new computer, choose **Import library…** on the welcome screen or **Library → Import library…**. Check the device, tuning and picture counts and the auto-preview setting.
+3. Confirm to replace the local library. The app saves the previous nonempty library in the data folder’s `library-backups` directory first. Import that backup to undo the replacement.
+
+This private, unencrypted file includes device order, selected device, named tunings and selections, filter text, saved response data, assigned pictures and auto-preview. Keep it private. Hardware slots, DAC backups, unused pictures and downloaded search caches stay on the original computer. Import does not send audio commands. If auto-preview is enabled, selecting a tuning afterward can change playback.
 
 ## Inspect the filter response
 
