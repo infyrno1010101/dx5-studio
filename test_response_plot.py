@@ -52,3 +52,23 @@ class PlotTests(unittest.TestCase):
         self.assertEqual(p.values[index], 0)
         QTest.keyClick(p, Qt.Key.Key_Escape)
         self.assertIsNone(p.pin)
+
+    def test_depth_changes_only_the_rendering(self):
+        plot = self.plot
+        plot.pin = 935
+        state = (plot.values, plot.peak, plot.pin, plot.plot_rect())
+        self.assertTrue(plot.depth.isChecked())
+        area = plot.plot_rect().toRect()
+        front = plot.grab(area).toImage()
+        cache = plot.cache
+        plot.grab()
+        self.assertIs(plot.cache, cache)
+        plot.depth.click()
+        flat = plot.grab(area).toImage()
+        self.assertNotEqual(front, flat)
+        self.assertEqual(state, (plot.values, plot.peak, plot.pin, plot.plot_rect()))
+        plot.depth.click()
+        self.assertEqual(front, plot.grab(area).toImage())
+        plot.set_bands([])
+        self.assertIsNone(plot.cache)
+        self.assertFalse(plot.grab().isNull())

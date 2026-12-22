@@ -52,6 +52,12 @@ def smoke_test():
         plot = window.curve
         assert plot.isVisible() and len(plot.values) == 1801
         assert not plot.grab().isNull()
+        assert plot.depth.isChecked()
+        surface = plot.grab(plot.plot_rect().toRect()).toImage()
+        plot.depth.click()
+        assert plot.grab(plot.plot_rect().toRect()).toImage() != surface
+        plot.depth.click()
+        print("3D response display passed")
         plot.bands.click()
         plot.expand.click()
         app.processEvents()

@@ -3,7 +3,18 @@
 import math
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+    QTransform,
+)
 from PyQt6.QtWidgets import QPushButton, QWidget
 
 from app_paths import FONT
@@ -29,6 +40,8 @@ COLORS = (
     "#fb86a5",
     "#dc94fc",
 )
+# Frequency colors are shared by the region key, mesh, and probe.
+SPECTRUM = ("#559cff", "#44d9ff", "#50e6ca", "#ffcf78", "#ff954e", "#ff7478")
 N = 1801
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -61,6 +74,22 @@ def label(p, rect, text, color, size=11, weight=500, align=CENTER, spacing=0):
     p.drawText(rect, align, text)
 
 
+def spectrum(rect, alpha=255):
+    paint = QLinearGradient(rect.topLeft(), rect.topRight())
+    for i, code in enumerate(SPECTRUM):
+        color = QColor(code)
+        color.setAlpha(alpha)
+        paint.setColorAt(i / (len(SPECTRUM) - 1), color)
+    return QBrush(paint)
+
+
+def accent(t):
+    u = t * (len(SPECTRUM) - 1)
+    i = min(int(u), len(SPECTRUM) - 2)
+    a, b = (QColor(c).getRgb()[:3] for c in SPECTRUM[i : i + 2])
+    return QColor(*(round(v + (w - v) * (u - i)) for v, w in zip(a, b)))
+
+
 class PlotButton(QPushButton):
     def __init__(self, parent, kind, tip):
         super().__init__(parent)
@@ -69,7 +98,7 @@ class PlotButton(QPushButton):
         self.setAccessibleName(tip)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(82 if kind == "bands" else 30, 28)
+        self.setFixedSize(78 if kind == "bands" else 43 if kind == "depth" else 30, 28)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -86,7 +115,9 @@ class PlotButton(QPushButton):
         )
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
         p.setPen(QPen(QColor(ink), 1.5, cap=Qt.PenCapStyle.RoundCap))
-        if self.kind == "bands":
+        if self.kind == "depth":
+            label(p, QRectF(self.rect()), "3D", ink, 12, 700)
+        elif self.kind == "bands":
             for x, h in enumerate((3, 6, 4, 2)):
                 p.drawLine(11 + x * 4, 14 - h, 11 + x * 4, 14 + h)
             label(p, QRectF(30, 0, 46, 28), "Bands", ink, 12, 600)
@@ -114,17 +145,27 @@ class ResponsePlot(QWidget):
         self.pin = None
         self.bands = PlotButton(self, "bands", "Show individual filter responses")
         self.expand = PlotButton(self, "expand", "Expand or restore chart")
+        self.depth = PlotButton(
+            self,
+            "depth",
+            "Toggle 3D depth. The bright front edge shows the modeled gain.",
+        )
+        self.depth.setChecked(True)
+        self.depth.toggled.connect(self.update)
         self.bands.toggled.connect(self.update)
+        self.cache = None
 
     def resizeEvent(self, event):
         self.expand.move(self.width() - 46, 12)
-        self.bands.move(self.width() - 136, 12)
+        self.bands.move(self.width() - 132, 12)
+        self.depth.move(self.width() - 183, 12)
 
     def set_bands(self, bands):
         self.hover = None
         self.values = tuple(response(bands, N))
         self.peak = max(range(N), key=self.values.__getitem__)
-        self.paths = None
+        self.flat = max(self.values) - min(self.values) < 0.005
+        self.cache = None
         self.filters = [
             (i, b) for i, b in enumerate(bands) if b["enabled"] and b["gain_db"]
         ]
@@ -135,7 +176,7 @@ class ResponsePlot(QWidget):
         self.update()
 
     def plot_rect(self):
-        return QRectF(54, 77, self.width() - 86, self.height() - 116)
+        return QRectF(50, 80, self.width() - 81, self.height() - 118)
 
     def index_at(self, pos):
         rect = self.plot_rect()
@@ -179,7 +220,7 @@ class ResponsePlot(QWidget):
         w, h = self.width(), self.height()
         rect = self.plot_rect()
         left, top = rect.left(), rect.top()
-        right, bottom = rect.right(), rect.bottom()
+        bottom = rect.bottom()
         zero = rect.center().y()
         idx = self.pin if self.pin is not None else self.hover
         show = self.bands.isChecked()
@@ -189,6 +230,134 @@ class ResponsePlot(QWidget):
         if show:
             limit = max([limit] + [max(map(abs, values)) for _, values in self.layers])
         bound = max(6, math.ceil((limit + 0.35) / 3) * 3)
+
+        def y(value):
+            return zero - value * rect.height() / (2 * bound)
+
+        panel = QLinearGradient(0, 0, 0, h)
+        panel.setColorAt(0, QColor("#262d37"))
+        panel.setColorAt(0.22, QColor("#192029"))
+        panel.setColorAt(1, QColor("#121820"))
+        p.setBrush(panel)
+        p.setPen(QColor("#414c59"))
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 13, 13)
+        # Cache the surface at native device resolution. Pointer motion changes
+        # only the live readout, guide lines and probe.
+        dpr = self.devicePixelRatioF()
+        key = (w, h, dpr, show, self.depth.isChecked())
+        if self.cache is None or self.cache[0] != key:
+            pixmap = QPixmap(math.ceil(w * dpr), math.ceil(h * dpr))
+            pixmap.setDevicePixelRatio(dpr)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            canvas = QPainter(pixmap)
+            canvas.setRenderHint(QPainter.RenderHint.Antialiasing)
+            self.draw_surface(canvas, rect, bound, show)
+            canvas.end()
+            self.cache = key, pixmap
+        p.drawPixmap(0, 0, self.cache[1])
+        at = self.peak if idx is None else idx
+        tag = (
+            "PINNED" if self.pin is not None else "PROBE" if idx is not None else "PEAK"
+        )
+        tone = accent(at / (N - 1))
+        compact = w < 645
+        offset = 15 if compact else 49
+        if not compact:
+            mark = QPainterPath(QPointF(15, 28))
+            mark.cubicTo(22, 28, 23, 16, 27, 19)
+            mark.cubicTo(31, 20, 29, 33, 39, 30)
+            p.strokePath(mark, QPen(spectrum(QRectF(15, 0, 24, 1)), 2.4))
+        label(
+            p,
+            QRectF(offset, 4, 155, 24),
+            "Filter response",
+            "#f3f7fc",
+            15 if compact else 16,
+            700,
+            LEFT,
+        )
+        label(
+            p,
+            QRectF(offset, 26, 158, 17),
+            "48 kHz  ·  Before preamp",
+            "#a9b6c7",
+            11,
+            400,
+            LEFT,
+        )
+        box = QRectF(
+            w - 194 - (210 if compact else 238), 9, 210 if compact else 238, 34
+        )
+        recess = QLinearGradient(box.topLeft(), box.bottomLeft())
+        recess.setColorAt(0, QColor("#080e16"))
+        recess.setColorAt(1, QColor("#141e29"))
+        p.setPen(QColor("#3b4756"))
+        p.setBrush(recess)
+        p.drawRoundedRect(box, 7, 7)
+        if not compact:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(tone)
+            p.drawEllipse(QPointF(box.left() + 13, 26), 3, 3)
+        tag_width = 52 if compact else 72
+        label(
+            p,
+            QRectF(
+                box.left() + (0 if compact else 9),
+                9,
+                tag_width - (0 if compact else 9),
+                34,
+            ),
+            tag,
+            "#c2cddb",
+            10,
+            600,
+            CENTER,
+            0.6,
+        )
+        label(
+            p,
+            QRectF(box.left() + tag_width, 9, box.width() - tag_width - 85, 34),
+            db(self.values[at]),
+            tone,
+            12 if compact else 13,
+            700,
+        )
+        p.fillRect(QRectF(box.right() - 85, 18, 1, 16), QColor("#374655"))
+        label(
+            p,
+            QRectF(box.right() - 84, 9, 84, 34),
+            freq_text(frequency(at)),
+            "#eef3fa",
+            12 if compact else 13,
+            600,
+        )
+        if idx is not None or (not show and not self.flat):
+            pos = QPointF(left + rect.width() * at / (N - 1), y(self.values[at]))
+            if idx is not None:
+                guide = QColor(tone)
+                guide.setAlpha(175)
+                p.setPen(QPen(guide, 1, Qt.PenStyle.DashLine))
+                p.drawLine(QPointF(pos.x(), top), QPointF(pos.x(), bottom))
+                p.drawLine(QPointF(left, pos.y()), pos)
+            light = QRadialGradient(pos, 17)
+            light.setColorAt(0, tone)
+            light.setColorAt(1, Qt.GlobalColor.transparent)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(light)
+            p.drawEllipse(pos, 17, 17)
+            p.setBrush(QColor("#0b111b"))
+            p.setPen(QPen(tone, 1.5))
+            p.drawEllipse(pos, 5, 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#fffdfa"))
+            p.drawEllipse(pos, 2.5, 2.5)
+        p.end()
+
+    def draw_surface(self, p, rect, bound, show):
+        left, top = rect.left(), rect.top()
+        right, bottom = rect.right(), rect.bottom()
+        zero = rect.center().y()
+        depth = self.depth.isChecked()
 
         def x(hz):
             return left + rect.width() * fraction(hz)
@@ -203,50 +372,20 @@ class ResponsePlot(QWidget):
                 path.lineTo(left + dx * j, y(v))
             return path
 
-        panel = QLinearGradient(0, 0, 0, h)
-        panel.setColorAt(0, QColor("#1d222a"))
-        panel.setColorAt(1, QColor("#15191f"))
-        p.setBrush(panel)
-        p.setPen(QColor("#323842"))
-        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 13, 13)
-        # Header with a response glyph and a live readout.
-        mark = QPainterPath(QPointF(16, 27))
-        mark.cubicTo(22, 27, 23, 17, 27, 19)
-        mark.cubicTo(31, 20, 29, 32, 38, 30)
-        p.strokePath(mark, QPen(QColor("#ffb572"), 2.2))
-        label(p, QRectF(48, 4, 165, 24), "Filter response", "#f6f8fb", 16, 700, LEFT)
-        label(
-            p,
-            QRectF(48, 26, 175, 18),
-            "48 kHz  ·  Before preamp",
-            "#a1adbc",
-            11,
-            400,
-            LEFT,
-        )
-        at = self.peak if idx is None else idx
-        tag = (
-            "PINNED" if self.pin is not None else "PROBE" if idx is not None else "PEAK"
-        )
-        p.setPen(QColor("#343c46"))
-        p.setBrush(QColor("#12171d"))
-        p.drawRoundedRect(QRectF(w - 377, 10, 228, 32), 7, 7)
-        label(p, QRectF(w - 374, 10, 59, 32), tag, "#b2bdcc", 10, 600, CENTER, 0.8)
-        label(p, QRectF(w - 316, 10, 78, 32), db(self.values[at]), "#ffc182", 13, 700)
-        p.fillRect(QRectF(w - 235, 18, 1, 16), QColor("#3a444f"))
-        label(
-            p, QRectF(w - 233, 10, 83, 32), freq_text(frequency(at)), "#e3ebf4", 13, 600
-        )
-        p.fillRect(QRectF(16, 51, w - 32, 1), QColor("#323a44"))
+        p.fillRect(QRectF(16, 51, self.width() - 32, 1), QColor("#384451"))
+        label(p, QRectF(3, 53, 37, 24), "dB", "#acbbca", 11, 600, RIGHT)
         for low, high, name in REGIONS:
             mid = (x(low) + x(high)) / 2
-            label(
-                p, QRectF(mid - 45, 53, 90, 22), name, "#a2adbc", 10, 600, CENTER, 1.1
+            tint = accent(fraction(math.sqrt(low * high))).lighter(112)
+            label(p, QRectF(mid - 45, 53, 90, 24), name, tint, 10, 600, CENTER, 1)
+            p.fillRect(
+                QRectF(x(low) + 1, top - 2, x(high) - x(low) - 2, 1.5),
+                spectrum(rect, 180),
             )
-            if low != 20:
-                p.fillRect(QRectF(x(low), 60, 1, 9), QColor("#47505b"))
-        label(p, QRectF(5, 53, 38, 22), "dB", "#9daabe", 11, 600, RIGHT)
-        p.fillRect(rect, QColor("#10151b"))
+        bed = QLinearGradient(0, top, 0, bottom)
+        for stop, col in [(0, "#080e17"), (0.48, "#111c29"), (1, "#090f18")]:
+            bed.setColorAt(stop, QColor(col))
+        p.fillRect(rect, bed)
         for decade in (10, 100, 1000, 10000):
             for digit in range(1, 10):
                 f = decade * digit
@@ -254,86 +393,115 @@ class ResponsePlot(QWidget):
                     xp = round(x(f))
                     p.fillRect(
                         QRectF(xp, top, 1, rect.height()),
-                        QColor("#303944" if f in TICKS else "#1e262f"),
+                        QColor("#293748" if f in TICKS else "#182431"),
                     )
-        for (low, high, _), ink in zip(
-            REGIONS, ("#8b89bf", "#6897b6", "#529e9f", "#cda170", "#b17e84")
-        ):
-            p.fillRect(
-                QRectF(x(low) + 1, top - 1, x(high) - x(low) - 2, 1.5), QColor(ink)
-            )
+                    p.fillRect(
+                        QRectF(xp, bottom, 1, 4 if f in TICKS else 2),
+                        QColor("#556577" if f in TICKS else "#324152"),
+                    )
         steps = min(bound // 3, 6) if rect.height() >= 180 else 2
         for i in range(-steps, steps + 1):
             value = bound * i / steps
             yp = round(y(value))
-            p.fillRect(
-                QRectF(left, yp, rect.width(), 1),
-                QColor(
-                    "transparent" if i == steps else "#53606f" if not i else "#29313b"
-                ),
-            )
+            if i != steps:
+                p.fillRect(
+                    QRectF(left, yp, rect.width(), 1),
+                    QColor("#536478" if not i else "#293748"),
+                )
             if steps <= 5 or rect.height() >= 260 or i % 2 == 0:
                 text = f"{value:+g}".replace("-", "−") if i else "0"
                 label(
                     p,
-                    QRectF(2, yp - 10, 41, 20),
+                    QRectF(0, yp - 10, 40, 20),
                     text,
-                    "#dce4ee" if not i else "#adb9c8",
+                    "#eef6ff" if not i else "#afbdcd",
                     12,
-                    500,
+                    600 if not i else 500,
                     RIGHT,
                 )
         for f in TICKS:
             text = "20 Hz" if f == 20 else str(f) if f < 1000 else f"{f // 1000}k"
-            label(p, QRectF(x(f) - 22, bottom + 6, 44, 22), text, "#b3bfce", 12)
-
+            label(p, QRectF(x(f) - 22, bottom + 6, 44, 22), text, "#bbc9da", 12)
         p.save()
-        p.setClipRect(rect.adjusted(-1, -2, 1, 2))
-        # Reuse paths as the pointer moves across a fixed plot.
-        key = (w, h, show)
-        if not self.paths or self.paths[0] != key:
-            self.paths = (
-                key,
-                trace(self.values),
-                [(i, trace(v)) for i, v in self.layers] if show else [],
-            )
-        _, path, layers = self.paths
-        fill = QPainterPath(path)
-        fill.lineTo(right, zero)
-        fill.lineTo(left, zero)
-        fill.closeSubpath()
-        shade = QLinearGradient(0, top, 0, bottom)
-        for stop, color in [
-            (0, "#b8ff903a"),
-            (0.49, "#26ffa749"),
-            (0.51, "#1965cfe7"),
-            (1, "#8f43b8d9"),
-        ]:
-            shade.setColorAt(stop, QColor(color))
-        p.fillPath(fill, shade)
+        p.setClipRect(rect.adjusted(-1, -0.5, 1, 1))
+        path = trace(self.values)
+        area = QPainterPath(path)
+        area.lineTo(right, zero)
+        area.lineTo(left, zero)
+        area.closeSubpath()
+        p.fillPath(area, spectrum(rect, 32 if show else 56))
+        if depth and not self.flat:
+            self.draw_mesh(p, rect, path, y, show)
         if show:
-            for i, line in layers:
+            for i, values in self.layers:
                 col = QColor(COLORS[i % len(COLORS)])
-                col.setAlpha(190)
-                p.strokePath(line, QPen(col, 1.25))
-        for size, col in [(10, "#0cff9b3d"), (5, "#21ff933c"), (2.35, "#ffb262")]:
-            p.strokePath(path, QPen(QColor(col), size, join=Qt.PenJoinStyle.RoundJoin))
+                col.setAlpha(205)
+                p.strokePath(trace(values), QPen(col, 1.3))
+        for width, alpha in ((15, 9), (8, 19), (4, 53), (2.6, 255)):
+            p.strokePath(
+                path, QPen(spectrum(rect, alpha), width, join=Qt.PenJoinStyle.RoundJoin)
+            )
+        p.strokePath(path.translated(0, -0.5), QPen(QColor("#88ffffff"), 0.9))
         p.restore()
-        if idx is not None or (not show and self.values[at] > 0.05):
-            pos = QPointF(left + rect.width() * at / (N - 1), y(self.values[at]))
-            if idx is not None:
-                p.setPen(QPen(QColor("#ccd0d9"), 1, Qt.PenStyle.DashLine))
-                p.drawLine(QPointF(pos.x(), top), QPointF(pos.x(), bottom))
-                p.drawLine(QPointF(left, pos.y()), pos)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#35ffaf60"))
-            p.drawEllipse(pos, 9, 9)
-            p.setPen(QPen(QColor("#ffbd77"), 2))
-            p.setBrush(QColor("#14171d" if idx is None else "#ffffff"))
-            p.drawEllipse(pos, 4, 4)
         if show:
             self.draw_markers(p, rect, zero, bound)
-        p.end()
+
+    def draw_mesh(self, p, rect, path, y, show):
+        """A decorative rear projection of the response. The front stays true to scale."""
+        p.save()
+        p.setOpacity(0.39 if show else 1)
+        depth = min(52, rect.height() * 0.14)
+
+        # The back edge recedes towards a common point just above the plot.
+        def project(t):
+            scale = 1 - t * depth / rect.height() * 0.44
+            return QTransform(
+                scale,
+                0,
+                0,
+                scale,
+                rect.center().x() * (1 - scale),
+                rect.top() * (1 - scale) - depth * 0.68 * t,
+            )
+
+        rear = project(1)
+        back = rear.map(path)
+        sheet = QPainterPath(path)
+        sheet.connectPath(back.toReversed())
+        sheet.closeSubpath()
+        p.fillPath(sheet, spectrum(rect, 46))
+        count = max(4, round(depth / 4))
+        for i in range(count, 0, -1):
+            t = i / count
+            p.strokePath(
+                project(t).map(path), QPen(spectrum(rect, round(125 - 87 * t)), 0.95)
+            )
+        p.setPen(QPen(spectrum(rect, 72), 0.8))
+        for j in range(0, N, max(1, round(7 * (N - 1) / rect.width()))):
+            pos = QPointF(rect.left() + rect.width() * j / (N - 1), y(self.values[j]))
+            p.drawLine(pos, rear.map(pos))
+        # Soft falloff beneath the illuminated rim.
+        wall = QPainterPath(path)
+        wall.lineTo(rect.bottomRight())
+        wall.lineTo(rect.bottomLeft())
+        wall.closeSubpath()
+        p.setClipPath(wall, Qt.ClipOperation.IntersectClip)
+        # Shade the front face vertically, following the local curve height.
+        # Pixel columns avoid widening narrow peaks with a thick stroke.
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        falloff = min(135, rect.height() * 0.46)
+        for column in range(int(rect.width())):
+            t = (column + 0.5) / rect.width()
+            u = t * (N - 1)
+            j = int(u)
+            edge = y(self.values[j] + (u - j) * (self.values[j + 1] - self.values[j]))
+            color = accent(t)
+            fade = QLinearGradient(0, edge, 0, edge + falloff)
+            for stop, alpha in ((0, 97), (0.13, 61), (0.41, 27), (0.72, 10), (1, 0)):
+                color.setAlpha(alpha)
+                fade.setColorAt(stop, color)
+            p.fillRect(QRectF(rect.left() + column, edge - 1, 1, falloff + 1), fade)
+        p.restore()
 
     def draw_markers(self, p, rect, zero, bound):
         """Label individual responses at the filter frequency, including shelves."""

@@ -5,7 +5,7 @@ on:
       version:
         description: Release tag
         required: true
-        default: v1.0.4
+        default: v1.0.5
 permissions:
   contents: read
 concurrency: appimage-release
@@ -46,6 +46,7 @@ jobs:
           check_launch() {
             timeout 120 xvfb-run -a "./$file" "$@" --self-test 2>&1 | tee launch.log
             grep -Fxq "Native footer $VERSION" launch.log
+            grep -Fxq '3D response display passed' launch.log
             grep -Fxq 'Portable library self-test passed' launch.log
             grep -q 'DX5 Studio self-test passed' launch.log
             if grep -Ei 'Fontconfig (warning|error)' launch.log; then exit 1; fi
