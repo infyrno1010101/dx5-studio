@@ -91,6 +91,8 @@ def smoke_test():
         print(f"Native footer {window.version_label.text()}")
         assert plot.layers
         plot.expand.click()
+        assert not window.scroll.isVisible()
+        window.drawer.click()
         assert window.scroll.isVisible()
         print("Filter response rendering and controls passed")
         sample = "Preamp: 0 dB\nFilter 1: ON PK Fc 1000 Hz Gain 5 dB Q 1"

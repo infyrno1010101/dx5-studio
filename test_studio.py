@@ -82,6 +82,45 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.send.call_count, 120)
 
     @patch("studio.operate")
+    def test_redesign(self, op):
+        app = studio.QApplication.instance() or studio.QApplication([])
+        op.return_value = self.state
+        with TemporaryDirectory() as tmp, patch.object(studio, "DATA", Path(tmp)):
+            w = studio.Studio()
+            self.addCleanup(w.close)
+            w.show()
+            w.worker.wait()
+            app.processEvents()
+            self.assertIn("2.63", w.fw_label.text())
+            self.assertNotIn("Update", w.fw_label.text())
+            w.fw_queue.put(((2, 64), ""))
+            w.finish_firmware()
+            self.assertIn("Update", w.fw_label.text())
+            self.assertIn(studio.ACCENT, w.fw_label.styleSheet())
+            w.search.setText("Demo 6")
+            w.choose_first()
+            self.assertEqual(w.item["name"], "Demo 6")
+            self.assertFalse(w.list.dragEnabled())
+            w.search.clear()
+            self.assertFalse(w.scroll.isVisible())
+            w.drawer.click()
+            self.assertTrue(w.scroll.isVisible())
+            w.curve.expand.click()
+            self.assertTrue(w.side.isHidden())
+            w.curve.expand.click()
+            self.assertTrue(w.scroll.isVisible())
+            op.assert_called_once_with("read", None)
+            w.build_menu()
+            w.build_menu()
+            slots = next(
+                a.menu() for a in w.dacmenu.actions() if a.text() == "Switch slot"
+            )
+            slots.actions()[0].trigger()
+            w.worker.wait()
+            app.processEvents()
+            op.assert_called_with("slot", self.slot)
+
+    @patch("studio.operate")
     def test_window(self, op):
         app = studio.QApplication.instance() or studio.QApplication([])
         op.return_value = self.state
@@ -97,7 +136,7 @@ class Tests(unittest.TestCase):
             w.change(dict(w.item, name="Edited"), 4)
             self.assertIn("Edited", w.file.read_text())
             op.side_effect = RuntimeError("USB unavailable")
-            w.refresh.click()
+            w.refresh.trigger()
             w.worker.wait()
             app.processEvents()
             self.assertFalse(w.apply.isEnabled())
@@ -117,7 +156,7 @@ class Tests(unittest.TestCase):
             w.list.setCurrentRow(6)
             self.assertEqual(w.profile["preamp_left"], -3.8)
             self.assertEqual(w.apply.text(), "Preview on DX5 II")
-            w.up.click()
+            w.up.activated.emit()
             self.assertEqual(w.item["name"], "Demo 6")
 
             def fill():

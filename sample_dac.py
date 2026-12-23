@@ -58,6 +58,8 @@ def synthetic_devices():
 def seed_library(test):
     import studio
 
+    test.enterContext(patch.object(studio.Studio, "check_firmware"))
+
     load = studio.load_library
     test.enterContext(
         patch.object(

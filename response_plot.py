@@ -261,7 +261,7 @@ class ResponsePlot(QWidget):
         rows = [quick]
         self.source_labels = []
         if self.compare.isChecked():
-            for source in ("AutoEQ", "Squiglink"):
+            for source in ("AutoEQ", "Squiglink", "Custom"):
                 group = [key for key in extras if key.startswith(source + " · ")]
                 for i in range(0, len(group), columns):
                     rows.append(group[i : i + columns])

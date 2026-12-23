@@ -3,7 +3,10 @@ import math
 import sys
 import time
 import uuid
+import webbrowser
 from pathlib import Path
+from queue import SimpleQueue
+from threading import Thread
 
 from PyQt6.QtCore import (
     QLockFile,
@@ -17,6 +20,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import (
+    QAction,
     QColor,
     QFont,
     QIcon,
@@ -51,6 +55,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+import firmware
 import iem_setup
 import library_transfer as transfer
 import photos
@@ -89,6 +94,59 @@ QScrollBar:vertical {background:#1c2025;width:9px}
 QScrollBar::handle:vertical {background:#444b53;border-radius:4px;min-height:18px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
 """.replace("Noto Sans", FONT)
+
+
+STYLE += """
+QWidget {background:#101317}
+QLabel {background:transparent}
+QPushButton {background:#22282f;border:0;padding:8px 14px;border-radius:8px}
+QPushButton:disabled {background:#1a1e23;color:#818b96}
+QPushButton:hover {background:#343d47}
+QPushButton:pressed {background:#414952}
+QPushButton:focus {color:#ffbf8b}
+QPushButton::menu-indicator {width:0px}
+QPushButton#quiet {background:transparent;color:#b5bfcb;font-size:13px;padding:7px 10px}
+QPushButton#quiet:hover {background:#262d35;color:white}
+QPushButton#dac {background:#192b28;color:#96d4bd;font-weight:600}
+QPushButton#dac:hover {background:#253d39}
+QPushButton#tuning {border:0;border-radius:7px;padding:7px 15px;background:transparent}
+QPushButton#tuning:hover {background:#343d47}
+QPushButton#tuning:checked {background:#ffad65;color:#16191d}
+QWidget#segments {background:#21262d;border-radius:10px}
+QLineEdit#search {background:#1a1f25;border:1px solid #272e36;padding:8px 11px}
+QLineEdit#search:focus {border:1px solid #bd8557}
+QListWidget#devices {background:#161a20;border-radius:13px;padding:5px}
+QListWidget#devices::item {border:none;border-left:3px solid transparent;padding:2px;border-radius:7px}
+QListWidget#devices::item:selected {border-left:3px solid #ffad65;background:#332a23}
+QMenu {background:#20252c;padding:5px;border-radius:8px}
+QMenu::item:selected {background:#363f49;border-radius:5px}
+QMenu::separator {height:1px;background:#39404a;margin:5px}
+QCheckBox {font-size:13px;color:#bac4d0;spacing:8px}
+"""
+
+
+class Switch(QCheckBox):
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 48, 30)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QColor("#ffb87b" if self.hasFocus() else "#bfccd7"))
+        p.drawText(
+            self.rect(),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self.text(),
+        )
+        x, y = self.width() - 34, (self.height() - 18) // 2
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#92cbb9" if self.isChecked() else "#424c59"))
+        p.drawRoundedRect(x, y, 34, 18, 9, 9)
+        p.setBrush(QColor("#14201f" if self.isChecked() else "#d4dae3"))
+        p.drawEllipse(x + (19 if self.isChecked() else 3), y + 3, 12, 12)
 
 
 def box(parent=None, vertical=False, pad=0, gap=10):
@@ -1127,73 +1185,94 @@ class Studio(QWidget):
         self.photo_jobs = {}
         self.items = load_library(self.file)
         self.item = self.view = self.profile = None
-        root = box(self, True, 22, 16)
-        header = box()
-        root.addLayout(header)
+        root = box(self, True, 18, 13)
+        self.head = QWidget()
+        header = box(self.head)
+        root.addWidget(self.head)
         icon = QLabel()
-        icon.setPixmap(QPixmap(str(ROOT / "icon.svg")).scaled(37, 37))
+        icon.setPixmap(QPixmap(str(ROOT / "icon.svg")).scaled(32, 32))
         header.addWidget(icon)
-        header.addWidget(label("DX5 Studio", 22, "white", True))
-        header.addWidget(button("Squiglink", self.squiglink))
-        self.check_button = button("IEM updates", self.show_updates)
-        header.addWidget(self.check_button)
+        header.addWidget(label("DX5 Studio", 20, "#f2f5f8", True))
+
         header.addStretch()
-        self.status = label("", 14, GREEN, True)
-        header.addWidget(self.status)
+        self.check_button = button("Measurements")
+        self.check_button.setObjectName("quiet")
+        measurements = QMenu(self.check_button)
+        measurements.addAction("Browse Squiglink…", lambda: self.squiglink())
+        measurements.addAction("IEM updates…", self.show_updates)
+        self.check_button.setMenu(measurements)
+        header.addWidget(self.check_button)
         self.toggle = button("PEQ", lambda: self.start("toggle", not self.state["on"]))
+        self.toggle.setToolTip("Enable or bypass PEQ on the DX5 II")
         header.addWidget(self.toggle)
-        self.refresh = button("Refresh", lambda: self.start())
-        header.addWidget(self.refresh)
-        body = box(gap=20)
+        self.status = button("DX5 II")
+        self.status.setObjectName("dac")
+        self.dacmenu = QMenu(self.status)
+        self.dacmenu.aboutToShow.connect(self.build_menu)
+        self.status.setMenu(self.dacmenu)
+        header.addWidget(self.status)
+        self.fw_label = button("", self.open_firmware)
+        self.fw_label.hide()
+        header.addWidget(self.fw_label)
+        self.fw_queue = SimpleQueue()
+        self.fw_timer = QTimer(self)
+        self.fw_timer.timeout.connect(self.finish_firmware)
+        self.fw_daily = QTimer(self)
+        self.fw_daily.timeout.connect(self.check_firmware)
+        self.fw_daily.start(24 * 3600 * 1000)
+        self.fw_release = None
+        self.fw_checked = False
+        body = box(gap=18)
         root.addLayout(body, 1)
-        side = QWidget()
-        side.setFixedWidth(335)
-        body.addWidget(side)
-        left = box(side, True, gap=12)
-        row = box()
+        self.side = QWidget()
+        self.side.setFixedWidth(308)
+        body.addWidget(self.side)
+        left = box(self.side, True, gap=10)
+        row = box(gap=8)
         left.addLayout(row)
-        library_button = button("Library")
-        library_button.setToolTip("Export or import your entire library")
-        library_menu = QMenu(library_button)
-        self.export_action = library_menu.addAction("Export entire library…")
-        self.export_action.triggered.connect(self.export_library)
-        library_menu.addAction("Import library…").triggered.connect(self.import_library)
-        library_button.setMenu(library_menu)
-        row.addWidget(library_button)
-        row.addWidget(label("Drag to reorder", 12))
-        row.addStretch()
-        self.up = button("↑", lambda: self.reorder(-1))
-        self.down = button("↓", lambda: self.reorder(1))
-        for btn, direction in [(self.up, "up"), (self.down, "down")]:
-            btn.setToolTip("Move selected device " + direction)
-            btn.setAccessibleName(btn.toolTip())
-            row.addWidget(btn)
-        row = box(gap=6)
-        left.addLayout(row)
-        row.addWidget(button("+ Device", self.new_device))
-        row.addWidget(button("AutoEq", self.community))
-        row.addWidget(button("Import TXT", self.add))
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setPlaceholderText("Search library")
+        self.search.setClearButtonEnabled(True)
+        row.addWidget(self.search, 1)
+        add = button("+ Add  ▾")
+        library_menu = QMenu(add)
+        library_menu.addAction("New device…", self.new_device)
+        library_menu.addAction("Browse AutoEQ…", lambda: self.community())
+        library_menu.addAction("Import TXT…", lambda: self.add())
+        library_menu.addSeparator()
+        self.export_action = library_menu.addAction(
+            "Export entire library…", self.export_library
+        )
+        library_menu.addAction("Import library…", self.import_library)
+        add.setMenu(library_menu)
+        row.addWidget(add)
+        self.up = QShortcut(QKeySequence("Alt+Up"), self)
+        self.down = QShortcut(QKeySequence("Alt+Down"), self)
+        self.up.activated.connect(lambda: self.reorder(-1))
+        self.down.activated.connect(lambda: self.reorder(1))
         self.list = QListWidget()
         self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.list.setDragDropOverwriteMode(False)
         self.list.model().rowsMoved.connect(self.moved)
         self.list.setAccessibleDescription("Drag devices to rearrange them.")
-        self.list.setToolTip("Drag devices to reorder the library, or use ↑ and ↓.")
+        self.list.setToolTip(
+            "Drag devices to reorder the library or use Alt + Up or Down."
+        )
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.currentRowChanged.connect(self.show_item)
         self.list.currentRowChanged.connect(self.user_selected)
         left.addWidget(self.list, 1)
-        left.addWidget(label("SAVED ON DX5 II", 12, MUTED, True))
-        self.slots = QComboBox()
-        left.addWidget(self.slots)
-        row = box()
-        left.addLayout(row)
-        self.use = button("Switch slot", self.switch)
-        self.backup = button("Manage slots", lambda: SlotManager(self).exec())
-        row.addWidget(self.use, 1)
-        row.addWidget(self.backup, 1)
-        right = box(vertical=True, gap=14)
+        self.list.setObjectName("devices")
+        self.search.textChanged.connect(self.filter_rows)
+        self.search.returnPressed.connect(self.choose_first)
+        self.list.setToolTip("Drag to reorder or use Alt + Up / Down")
+        self.count = label("", 12)
+        left.addWidget(self.count)
+        self.refresh = QAction("Refresh", self)
+        self.refresh.triggered.connect(lambda: self.start())
+        right = box(vertical=True, gap=10)
         body.addLayout(right, 1)
         self.welcome = QFrame()
         self.welcome.setObjectName("surface")
@@ -1220,16 +1299,29 @@ class Studio(QWidget):
         restore_row.addStretch()
         welcome.addStretch()
         self.hero = QWidget()
-        hero = box(self.hero, gap=20)
+        hero = box(self.hero, True, gap=10)
         right.addWidget(self.hero)
+        head = box(gap=15)
+        hero.addLayout(head)
         self.photo = QLabel()
-        hero.addWidget(self.photo)
-        details = box(vertical=True, gap=5)
-        hero.addLayout(details, 1)
-        top = box()
-        details.addLayout(top)
+        head.addWidget(self.photo)
+        details = box(vertical=True, gap=3)
+        head.addLayout(details, 1)
+        self.title = label("", 22, "#f4f6fa", True)
+        self.title.setWordWrap(True)
+        details.addWidget(self.title)
+        self.info = label("", 13)
+        self.info.setWordWrap(True)
+        details.addWidget(self.info)
+        self.guide = button("Guide", self.guide_dialog)
+        self.guide.setObjectName("quiet")
+        head.addWidget(self.guide)
+        top = box(gap=8)
+        hero.addLayout(top)
         self.tuning_bar = QWidget()
-        strip = box(self.tuning_bar, gap=5)
+        self.tuning_bar.setObjectName("segments")
+        strip = box(self.tuning_bar, pad=3, gap=2)
+        self.shortcuts = []
         self.tuning_buttons = []
         for number in range(1, 5):
             key = button("")
@@ -1240,17 +1332,22 @@ class Studio(QWidget):
             )
             strip.addWidget(key)
             shortcut = QShortcut(QKeySequence(str(number)), key)
+            self.shortcuts.append(shortcut)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(key.click)
             self.tuning_buttons.append(key)
-        self.more_tunings = button("More")
+        self.more_tunings = button("More ▾")
         self.extra_menu = QMenu(self.more_tunings)
         self.more_tunings.setMenu(self.extra_menu)
         strip.addWidget(self.more_tunings)
-        top.addWidget(self.tuning_bar, 1)
-        self.new_tune = button("+ Tuning", self.new_tuning)
-        top.addWidget(self.new_tune)
-        self.manage = button("Manage")
+        QApplication.instance().focusChanged.connect(self.focus_keys)
+        top.addWidget(self.tuning_bar)
+        self.new_tune = button("+", self.new_tuning)
+        self.new_tune.setToolTip("Add tuning")
+        self.new_tune.setObjectName("tuning")
+        strip.addWidget(self.new_tune)
+        self.manage = button("•••")
+        self.manage.setToolTip("Manage device, picture and tunings")
         menu = QMenu(self)
         for title, fn in [
             ("Edit profile", self.edit),
@@ -1268,58 +1365,21 @@ class Studio(QWidget):
                 self.delete_tuning = action
         self.manage.setMenu(menu)
         top.addWidget(self.manage)
-        self.title = label("", 23, "white", True)
-        self.title.setWordWrap(True)
-        heading = box()
-        details.addLayout(heading)
-        heading.addWidget(self.title, 1)
         self.fill_button = button("Fill missing", self.fill_missing)
-        self.fill_button.setToolTip(
-            "Check Squiglink and AutoEQ and add missing tunings. Keep the current selection and picture."
-        )
-        heading.addWidget(self.fill_button)
-        self.info = label("")
-        self.info.setWordWrap(True)
-        details.addWidget(self.info)
-        details.addStretch()
-        row = box()
-        details.addLayout(row)
-        self.apply = button("", self.activate)
-        self.apply.setObjectName("apply")
-        row.addWidget(self.apply)
-        self.source = label("", 13)
-        row.addWidget(self.source)
-        row.addStretch()
-        self.auto_preview = QCheckBox("Auto-preview")
+        self.fill_button.setObjectName("quiet")
+        self.fill_button.setToolTip("Check Squiglink and AutoEQ for missing tunings")
+        top.addWidget(self.fill_button)
+        top.addStretch()
+        self.apply = QAction(self)
+        self.apply.triggered.connect(self.activate)
+        self.auto_preview = Switch("Auto-preview")
+        self.auto_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         self.auto_preview.setToolTip(
-            "Choosing a tuning enables PEQ and plays it temporarily on the DX5 II. "
-            "Keep volume low and close other DAC controllers."
+            "Choosing a tuning enables PEQ and plays it temporarily on the DX5 II. Keep volume low and close other DAC controllers."
         )
         self.auto_preview.setChecked(not self.manual_mode.exists())
         self.auto_preview.toggled.connect(self.set_auto_preview)
-        row.addWidget(self.auto_preview)
-        self.sound = QFrame()
-        self.sound.setObjectName("surface")
-        right.addWidget(self.sound)
-        sound = box(self.sound, pad=10, gap=6)
-        stack = box(vertical=True, gap=4)
-        sound.addLayout(stack, 1)
-        self.sound_rows = []
-        for color in (ACCENT, GREEN):
-            row = box(gap=7)
-            stack.addLayout(row)
-            tag = label("", 13, color, True)
-            tag.setFixedWidth(170)
-            desc = label("", 13, "#d4d9de")
-            desc.setWordWrap(True)
-            row.addWidget(tag)
-            row.addWidget(desc, 1)
-            self.sound_rows.append((tag, desc))
-        guide = button(
-            "Guide",
-            lambda: QMessageBox.information(self, "Sound signatures", tonality.GUIDE),
-        )
-        sound.addWidget(guide)
+        top.addWidget(self.auto_preview)
         self.curve = ResponsePlot()
         right.addWidget(self.curve, 6)
         self.empty = QFrame()
@@ -1341,10 +1401,18 @@ class Studio(QWidget):
         empty.addStretch()
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        right.addWidget(self.scroll, 5)
-        self.curve.expand.toggled.connect(self.scroll.setHidden)
+        self.drawer = button("Filter table")
+        self.drawer.setObjectName("quiet")
+        self.drawer.setCheckable(True)
+        self.drawer.toggled.connect(self.sync_table)
+        self.drawer.setStyleSheet("text-align:left")
+        right.addWidget(self.drawer)
+        right.addWidget(self.scroll, 3)
+        self.scroll.hide()
+        self.curve.expand.toggled.connect(self.focus_graph)
         self.note = label("Keep playback volume low when switching.", 13)
         footer = box()
+        self.note.setWordWrap(True)
         footer.addWidget(self.note, 1)
         self.version_label = label((ROOT / "VERSION").read_text().strip(), 13)
         footer.addWidget(self.version_label)
@@ -1361,6 +1429,126 @@ class Studio(QWidget):
         QTimer.singleShot(3000, self.check_due)
         self.update_badge()
 
+    def check_firmware(self):
+        if not self.state or self.fw_timer.isActive():
+            return
+        self.fw_timer.start(250)
+        self.display_firmware()
+        Thread(target=firmware.fetch, args=(self.fw_queue,), daemon=True).start()
+
+    def finish_firmware(self):
+        if self.fw_queue.empty():
+            return
+        self.fw_timer.stop()
+        self.fw_release = self.fw_queue.get()
+        self.fw_checked = True
+        self.display_firmware()
+
+    def open_firmware(self):
+        webbrowser.open(self.fw_release[1] if self.fw_release else firmware.INDEX)
+
+    def display_firmware(self):
+        self.fw_label.setVisible(bool(self.state))
+        if not self.state:
+            return
+        installed = str(self.state["fw"]).lstrip("vV")
+        update = firmware.newer(installed, self.fw_release)
+        self.fw_label.setText("FW " + installed + ("  ·  Update ↗" if update else " ↗"))
+        color = ACCENT if update else MUTED
+        self.fw_label.setStyleSheet(
+            f"QPushButton {{color:{color};font-size:13px;background:transparent;padding:5px}} QPushButton:hover {{background:#262d35}}"
+        )
+        if self.fw_timer.isActive():
+            message = "Checking TOPPING…"
+        elif self.fw_release:
+            major, minor = self.fw_release[0]
+            message = f"Latest listed DX5 II firmware  ·  v{major}.{minor:02}"
+        else:
+            message = "Could not verify the latest firmware"
+        self.fw_label.setToolTip(
+            message + "\nOpen TOPPING in your browser. No automatic installation."
+        )
+
+    def build_menu(self):
+        m = self.dacmenu
+        m.clear()
+        if self.state:
+            m.addAction(self.apply)
+            slots = m.addMenu("Switch slot")
+            for slot in self.state["presets"]:
+                action = slots.addAction(f"{slot['index'] + 1:02}   {slot['name']}")
+                action.triggered.connect(lambda checked, x=slot: self.start("slot", x))
+                action.setCheckable(True)
+                action.setChecked(
+                    not self.state["preview"]
+                    and slot["index"] == self.state["stored_index"]
+                )
+            m.addAction("Manage slots and restore…", lambda: SlotManager(self).exec())
+            m.addAction("Export all slots…", self.save_slots)
+            m.addSeparator()
+            m.addAction(
+                "Disable PEQ" if self.state["on"] else "Enable PEQ", self.toggle.click
+            )
+            m.addAction("Check for firmware updates", self.check_firmware).setEnabled(
+                not self.fw_timer.isActive()
+            )
+        m.addAction(self.refresh)
+
+    def focus_keys(self, previous, current):
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(current is not self.search)
+
+    def filter_rows(self):
+        query = self.search.text().strip().casefold()
+        visible = 0
+        for i, item in enumerate(self.items):
+            show = all(
+                word in (item["name"] + " " + item["kind"]).casefold()
+                for word in query.split()
+            )
+            self.list.setRowHidden(i, not show)
+            visible += int(show)
+        self.list.setDragEnabled(not query)
+        self.up.setEnabled(not query and self.list.currentRow() > 0)
+        self.down.setEnabled(
+            not query and 0 <= self.list.currentRow() < len(self.items) - 1
+        )
+        self.count.setText(
+            f"  {visible} of {len(self.items)} devices"
+            if query
+            else f"  {visible} devices     ·     {sum(len(list(tunings.variants(x))) for x in self.items)} tunings"
+        )
+
+    def choose_first(self):
+        for i in range(len(self.items)):
+            if not self.list.isRowHidden(i):
+                self.list.setCurrentRow(i)
+                self.list.setFocus()
+                break
+
+    def guide_dialog(self):
+        QMessageBox.information(
+            self,
+            "Sound signatures",
+            tonality.display(tonality.summary(self.view)) + "\n\n" + tonality.GUIDE,
+        )
+
+    def focus_graph(self, expanded):
+        for widget in (self.head, self.side, self.hero):
+            widget.setHidden(expanded)
+        self.sync_table()
+
+    def sync_table(self):
+        visible = bool(self.profile) and not self.curve.expand.isChecked()
+        opened = self.drawer.isChecked()
+        self.drawer.setVisible(visible)
+        self.scroll.setVisible(visible and opened)
+        if self.profile:
+            self.drawer.setText(
+                ("▾" if opened else "▸")
+                + f"   Filter table    ·    {len(self.profile['bands_left'])} bands    ·    L + R"
+            )
+
     def update_badge(self):
         names = {d["name"] for d in self.items if d["kind"] == "IEM"}
         changes = sum(
@@ -1372,9 +1560,9 @@ class Studio(QWidget):
         self.check_button.setText(
             "Checking…"
             if self.check_task
-            else f"IEM updates ({changes})"
+            else f"Measurements ({changes})  ▾"
             if changes
-            else "IEM updates"
+            else "Measurements  ▾"
         )
         self.check_button.setToolTip(
             self.check_message or "Check Squiglink for new and revised IEM measurements"
@@ -1559,14 +1747,14 @@ class Studio(QWidget):
         for item in self.items:
             entry = QListWidgetItem()
             entry.setFlags(entry.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
-            entry.setSizeHint(QSize(290, 64))
+            entry.setSizeHint(QSize(270, 70))
             self.list.addItem(entry)
             w = QWidget()
             w.setStyleSheet("background:transparent")
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            line = box(w, pad=5, gap=12)
+            line = box(w, pad=6, gap=10)
             image = QLabel()
-            image.setPixmap(picture(ROOT / item["photo"], 50))
+            image.setPixmap(picture(ROOT / item["photo"], 44))
             line.addWidget(image)
             column = box(vertical=True, gap=3)
             line.addLayout(column, 1)
@@ -1574,44 +1762,43 @@ class Studio(QWidget):
             p = profile(tunings.selected(item))
             active = any(self.active(preset) for preset in profiles)
             tones = tonality.summary(tunings.selected(item))
-            tag = (
-                (
-                    "   /   "
-                    + ("EQ " if tones[0][0] == "EQ only" else "")
-                    + tones[0][1].upper()
-                )
-                if tones
-                else ""
+            stored = self.state and any(
+                q and match(q, self.state["presets"]) for q in profiles
             )
-            entry.setToolTip(tonality.display(tones) if tones else item["name"])
-            column.addWidget(
-                label(
-                    item["kind"].upper()
-                    + (
-                        "   ●  ACTIVE"
-                        if active
-                        else "   /   NO PEQ"
-                        if not p
-                        else "   /   SAVED"
-                        if self.state
-                        and any(q and match(q, self.state["presets"]) for q in profiles)
-                        else "   /   LOCAL"
-                    )
-                    + tag,
-                    10,
-                    GREEN if active else MUTED,
-                    True,
+            state = (
+                "Active on DX5 II"
+                if active
+                else "Saved on DX5 II"
+                if stored
+                else "Local only"
+            )
+            entry.setToolTip(
+                item["name"] + "  ·  " + state + "\n" + tonality.display(tones)
+            )
+            title = label("", 14, "#f2f4f9", True)
+            title.ensurePolished()
+            title.setText(
+                title.fontMetrics().elidedText(
+                    item["name"], Qt.TextElideMode.ElideRight, 178
                 )
             )
-            title = label(
-                item["name"] + (f"  ×{len(profiles)}" if len(profiles) > 1 else ""),
-                14,
-                "white",
-                True,
-            )
-            title.setWordWrap(True)
-            title.setToolTip(item["name"])
             column.addWidget(title)
+            detail = " · ".join(
+                [
+                    item["kind"],
+                    *([tones[-1][1]] if tones else []),
+                    f"{len(profiles)} tunings" if p else "No PEQ",
+                ]
+            )
+            text = label("", 11, "#b0b9c6")
+            text.ensurePolished()
+            text.setText(
+                text.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideRight, 178)
+            )
+            column.addWidget(text)
+            line.addWidget(
+                label("●", 10, GREEN if active else "#89aaca" if stored else "#596575")
+            )
             self.list.setItemWidget(entry, w)
         self.export_action.setEnabled(bool(self.items))
         self.welcome.setVisible(not self.items)
@@ -1619,11 +1806,12 @@ class Studio(QWidget):
         idx = max(0, min(idx, len(self.items) - 1)) if self.items else -1
         self.list.setCurrentRow(idx)
         self.list.blockSignals(False)
+        self.filter_rows()
         if self.items:
             self.show_item(idx)
         else:
             self.item = self.view = self.profile = self.pending_preview = None
-            for panel in (self.sound, self.empty, self.curve, self.scroll):
+            for panel in (self.drawer, self.empty, self.curve, self.scroll):
                 panel.hide()
             self.up.setEnabled(False)
             self.down.setEnabled(False)
@@ -1669,8 +1857,10 @@ class Studio(QWidget):
             position = positions.get(title) if idx else 0
             if position is None or position in visible:
                 signature = variant.get("signature")
-                if preset and signature in ("AutoEq", "Squiglink"):
-                    source = "AutoEQ" if signature == "AutoEq" else "Squiglink"
+                if preset:
+                    source = {"AutoEq": "AutoEQ", "Squiglink": "Squiglink"}.get(
+                        signature, "Custom"
+                    )
                     prefix = source + " · "
                     curve_name = title if title.startswith(prefix) else prefix + title
                     while curve_name in comparison:
@@ -1705,8 +1895,8 @@ class Studio(QWidget):
         self.item = self.items[i]
         self.title.setText(self.item["name"])
         self.show_photo()
-        self.up.setEnabled(i > 0)
-        self.down.setEnabled(i < len(self.items) - 1)
+        self.up.setEnabled(i > 0 and not self.search.text().strip())
+        self.down.setEnabled(i < len(self.items) - 1 and not self.search.text().strip())
         comparison, active_key = self.show_tunings()
         self.delete_tuning.setEnabled(bool(self.item.get("selected")))
         self.view = tunings.selected(self.item)
@@ -1714,18 +1904,11 @@ class Studio(QWidget):
         self.fill_button.setVisible(self.item["kind"] == "IEM")
         self.new_tune.setEnabled(bool(self.item["text"].strip()))
         tones = tonality.summary(self.view)
-        self.sound.setVisible(bool(tones))
-        for j, (tag, desc) in enumerate(self.sound_rows):
-            tag.setVisible(j < len(tones))
-            desc.setVisible(j < len(tones))
-            if j < len(tones):
-                stage, shape, plain = tones[j]
-                tag.setText(f"{stage}  ·  {shape}")
-                desc.setText(plain)
+        self.guide.setToolTip(tonality.display(tones))
         self.curve.setVisible(bool(p))
-        self.scroll.setVisible(bool(p) and not self.curve.expand.isChecked())
+        self.sync_table()
         self.empty.setVisible(not p)
-        self.info.setStyleSheet("")
+        self.info.setStyleSheet("font-size:13px;color:#a8b4c4")
         self.info.setToolTip(self.item.get("source", ""))
         if not p:
             self.info.setText("Uncorrected playback")
@@ -1739,9 +1922,20 @@ class Studio(QWidget):
             f"Preferred preamp −8 to −1 dB. Modeled headroom {margin:.2f} dB across six sample rates.\n"
             + (self.item.get("source") or "")
         )
+        shape = " → ".join(dict.fromkeys(t[1] for t in tones))
+        if tones and tones[0][0] == "EQ only":
+            shape = "EQ " + shape
+        title = tunings.title(self.view)
+        prefix = (
+            title + "   ·   "
+            if not any(k.isChecked() and not k.isHidden() for k in self.tuning_buttons)
+            else ""
+        )
         self.info.setText(
-            f"{tunings.title(self.view)}   •   Preamp  {p['preamp_left']:+.1f} dB      •      {len(bands)} bands      •      L + R"
-            + ("\n" + warning if warning else f"  •  {margin:.2f} dB headroom")
+            prefix
+            + (shape + "   ·   " if shape else "")
+            + f"Preamp {p['preamp_left']:+.1f} dB   ·   {margin:.2f} dB headroom"
+            + ("\n" + warning if warning else "")
         )
         self.curve.set_bands(bands, comparison, active_key)
         inner = QWidget()
@@ -1769,7 +1963,12 @@ class Studio(QWidget):
                     MUTED if not j or not k else ACCENT if k == 3 else "#e3e6ec",
                     not j,
                 )
-                cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                if k >= 2:
+                    cell.setAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                if k == 3 and j and value.startswith("-"):
+                    cell.setStyleSheet("color:#87bade;font-size:13px")
                 line.addWidget(cell, width)
         self.scroll.setWidget(inner)
         self.controls()
@@ -1778,9 +1977,9 @@ class Studio(QWidget):
         ready = bool(self.state and not self.busy)
         self.fill_button.setEnabled(not self.busy)
         self.tuning_bar.setEnabled(not self.busy or self.worker.job[0] == "preview")
+        self.status.setEnabled(not self.busy)
         self.refresh.setEnabled(not self.busy)
-        for w in [self.toggle, self.use, self.backup, self.slots]:
-            w.setEnabled(ready)
+
         self.toggle.setText(
             "PEQ  " + ("On" if self.state["on"] else "Off")
             if ready and self.state["on"] is not None
@@ -1796,7 +1995,7 @@ class Studio(QWidget):
             off = ready and self.state["on"] is False
             self.apply.setEnabled(ready and self.state["on"] is True)
             self.apply.setText("PEQ is off" if off else "Turn PEQ off")
-            self.source.setText("No filters assigned")
+
             return
         active = self.active(self.profile)
         self.apply.setEnabled(ready and not active)
@@ -1808,13 +2007,6 @@ class Studio(QWidget):
             else "Switch to profile"
             if self.slot
             else "Preview on DX5 II"
-        )
-        self.source.setText(
-            ""
-            if not ready
-            else f"Slot {self.slot['index'] + 1:02}"
-            if self.slot
-            else "Local"
         )
 
     def start(self, action="read", target=None):
@@ -1838,11 +2030,16 @@ class Studio(QWidget):
         self.busy = False
         pending, self.pending_preview = self.pending_preview, None
         result = self.worker.result
-        self.slots.clear()
+
         idx = self.list.currentRow()
         self.state = None
         if isinstance(result, str):
-            self.status.setText("Offline  •  Local library")
+            self.status.setText("DX5 II  ·  Offline  ▾")
+            self.status.setStyleSheet(
+                "QPushButton#dac{background:#242a31;color:#bfccd7}"
+            )
+            self.status.setToolTip("Reconnect the DAC, then choose Refresh")
+            self.display_firmware()
             self.note.setText(
                 "Check USB access and close other DAC apps, then refresh.  "
                 + result[:75]
@@ -1852,12 +2049,19 @@ class Studio(QWidget):
                 QMessageBox.warning(self, "Check DAC before continuing", result)
         else:
             self.state = s = result
-            for x in s["presets"]:
-                self.slots.addItem(f"{x['index'] + 1:02}    {x['name']}", x)
-                if x["index"] == s["stored_index"]:
-                    self.slots.setCurrentIndex(self.slots.count() - 1)
-            current = "Temporary preview" if s["preview"] else s["stored_name"]
-            self.status.setText(f"●  DX5 II   ·   v{s['fw']}    /    {current}")
+            self.display_firmware()
+            if not self.fw_checked:
+                self.check_firmware()
+            current = (
+                "Temporary EQ" if s["preview"] else f"Slot {s['stored_index'] + 1:02}"
+            )
+            self.status.setText(f"●   DX5 II   ·   {current}   ▾")
+            self.status.setToolTip("Saved slot · " + s["stored_name"])
+            self.status.setStyleSheet(
+                "QPushButton#dac{background:#392d20;color:#ffc182}"
+                if s["preview"]
+                else ""
+            )
             self.note.setText(
                 "Preview mode • Switch to a saved slot to exit. The DAC confirms preview mode only."
                 if s["preview"]
@@ -1918,9 +2122,6 @@ class Studio(QWidget):
             == QMessageBox.StandardButton.Yes
         ):
             self.start("preview", self.profile)
-
-    def switch(self):
-        self.start("slot", self.slots.currentData())
 
     def save_slots(self):
         self.write("DX5 II presets.json", json.dumps(self.state, indent=2))
@@ -2058,7 +2259,7 @@ class Studio(QWidget):
 
     def show_photo(self):
         item = self.item
-        self.photo.setFixedSize(158, 158)
+        self.photo.setFixedSize(74, 74)
         self.photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.photo.setStyleSheet("border-radius:16px;background:#1c2025;color:#b2bdca")
         self.photo.setToolTip(
@@ -2069,7 +2270,7 @@ class Studio(QWidget):
         elif item["photo"] == "icon.svg" and item.get("photo_model"):
             self.photo.setText("No picture found\n\nManage →\nChoose picture online")
         else:
-            self.photo.setPixmap(picture(ROOT / item["photo"], 158))
+            self.photo.setPixmap(picture(ROOT / item["photo"], 74))
 
     def find_photo(self):
         index = self.list.currentRow()
