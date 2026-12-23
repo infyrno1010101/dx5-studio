@@ -51,6 +51,28 @@ def smoke_test():
             {"name": "Demo", "kind": "IEM", "photo": "icon.svg", "text": text}, 0
         )
         app.processEvents()
+        # Exercise the packaged indicators with a synthetic DAC readback.
+        window.state = {
+            "on": True,
+            "preview": True,
+            "presets": [],
+            "signature": studio.signature(window.profile),
+        }
+        window.populate(0)
+        assert "TEMPORARY EQ" in window.status.caption.text()
+        assert (
+            "Demo" in window.status.full_name and "Original" in window.status.full_name
+        )
+        assert "✓" in window.tuning_buttons[0].text()
+        window.state["on"] = False
+        window.populate(0)
+        assert "PEQ OFF" in window.status.caption.text()
+        assert "✓" not in window.tuning_buttons[0].text()
+        window.state = None
+        window.populate(0)
+        assert "OFFLINE" in window.status.caption.text()
+        app.processEvents()
+        print("Active EQ indicators passed")
         plot = window.curve
         assert plot.isVisible() and len(plot.values) == 1801
         assert not plot.grab().isNull()

@@ -82,6 +82,40 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.send.call_count, 120)
 
     @patch("studio.operate")
+    def test_playback_follows_dac_while_browsing(self, op):
+        app = studio.QApplication.instance() or studio.QApplication([])
+        op.return_value = self.state
+        with TemporaryDirectory() as tmp, patch.object(studio, "DATA", Path(tmp)):
+            w = studio.Studio()
+            self.addCleanup(w.close)
+            w.show()
+            w.worker.wait()
+            app.processEvents()
+            self.assertIn("SLOT 02", w.status.caption.text())
+            self.assertIn("Demo 0", w.status.full_name)
+            self.assertIn("Original", w.status.full_name)
+            self.assertIn("✓", w.tuning_buttons[0].text())
+            w.list.setCurrentRow(1)
+            self.assertIn("Demo 0", w.status.full_name)
+            self.assertEqual(w.selection_state.text(), "Apply to DX5 II")
+            self.assertNotIn("✓", w.tuning_buttons[0].text())
+            w.state.update(preview=True, signature=engine.signature(w.profile))
+            w.populate(1)
+            self.assertIn("Demo 1", w.status.full_name)
+            self.assertIn("TEMPORARY EQ", w.status.caption.text())
+            w.state.update(signature=-1)
+            w.populate(1)
+            self.assertIn("Unidentified", w.status.full_name)
+            w.state.update(on=False)
+            w.populate(1)
+            self.assertIn("PEQ OFF", w.status.caption.text())
+            w.state = None
+            w.populate(1)
+            self.assertIn("OFFLINE", w.status.caption.text())
+            self.assertTrue(w.selection_state.isHidden())
+            op.assert_called_once_with("read", None)
+
+    @patch("studio.operate")
     def test_redesign(self, op):
         app = studio.QApplication.instance() or studio.QApplication([])
         op.return_value = self.state

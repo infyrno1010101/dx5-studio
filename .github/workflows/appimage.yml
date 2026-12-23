@@ -5,7 +5,7 @@ on:
       version:
         description: Release tag
         required: true
-        default: v1.1.0
+        default: v1.1.1
 permissions:
   contents: read
 concurrency: appimage-release
@@ -46,6 +46,7 @@ jobs:
           check_launch() {
             timeout 120 xvfb-run -a "./$file" "$@" --self-test 2>&1 | tee launch.log
             grep -Fxq "Native footer $VERSION" launch.log
+            grep -Fxq 'Active EQ indicators passed' launch.log
             grep -Fxq '3D response display passed' launch.log
             grep -Fxq 'Tuning comparison passed' launch.log
             grep -Fxq 'Curve visibility passed' launch.log

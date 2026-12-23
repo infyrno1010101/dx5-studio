@@ -4,7 +4,15 @@
 
 New installations start with an empty library. No personal device list, EQ settings, photos, DAC snapshots or reviewer measurements are distributed.
 
-## The v1.1.0 workspace
+## What's active on the DX5 II
+
+The header shows the last EQ state read from the DAC while you browse. **Slot** identifies a saved preset. **Temporary EQ** identifies a preview. When exactly one library tuning matches, the header shows its device and tuning name. These names identify the EQ profile, not the headphones physically plugged into the DAC.
+
+- Green checks mark the matching tuning. Orange highlights a different selection you're viewing. Choose **Apply to DX5 II** to use it.
+- **PEQ OFF** means correction is bypassed. **Offline** means the app can't confirm the DAC state.
+- If several profiles share the same EQ, the header reports multiple matches. If you change settings outside the app, open the DX5 II menu and choose **Refresh**.
+
+## Workspace
 
 - Search by name or device type. Clear search to drag devices or reorder with **Alt + Up / Down**. Use **+ Add** for new devices, AutoEQ, text files and library transfers.
 - **Filter table** folds away beneath the graph. Expand the graph to hide the sidebar and header. **Compare** includes custom tunings as well as Original, V, U, W, AutoEQ and Squiglink.
@@ -13,7 +21,7 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Windows 11 x64
 
-[Download the v1.1.0 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.0/DX5-Studio-v1.1.0-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.0/DX5-Studio-v1.1.0-Windows-x64-Setup.exe.sha256)
+[Download the v1.1.1 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.1/DX5-Studio-v1.1.1-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.1/DX5-Studio-v1.1.1-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
 
@@ -21,16 +29,16 @@ See the [Windows guide](windows/README.md) for storage, removal and build instru
 
 ## Download for Linux
 
-[Download the v1.1.0 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.0/DX5-Studio-v1.1.0-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.1.0.
+[Download the v1.1.1 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.1.1/DX5-Studio-v1.1.1-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.1.1.
 
 ```bash
-chmod +x DX5-Studio-v1.1.0-x86_64.AppImage
-./DX5-Studio-v1.1.0-x86_64.AppImage
+chmod +x DX5-Studio-v1.1.1-x86_64.AppImage
+./DX5-Studio-v1.1.1-x86_64.AppImage
 ```
 
 Check the lower-right corner of the main window to confirm which version is running.
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.1.0-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.1.1-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source on Linux
 
