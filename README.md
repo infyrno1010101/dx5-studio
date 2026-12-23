@@ -6,7 +6,7 @@ New installations start with an empty library. No personal device list, EQ setti
 
 ## Download for Windows 11 x64
 
-[Download the v1.0.10 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.10/DX5-Studio-v1.0.10-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.10/DX5-Studio-v1.0.10-Windows-x64-Setup.exe.sha256)
+[Download the v1.0.11 Windows installer](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.11/DX5-Studio-v1.0.11-Windows-x64-Setup.exe) · [SHA-256 checksum](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.11/DX5-Studio-v1.0.11-Windows-x64-Setup.exe.sha256)
 
 Close DX5 Studio and run the installer. It includes Python, Qt, USB HID support and the EQ fitter. Setup works offline, installs for your account and creates desktop and Start menu shortcuts. The installer is unsigned and Windows may show an unknown publisher warning.
 
@@ -14,16 +14,16 @@ See the [Windows guide](windows/README.md) for storage, removal and build instru
 
 ## Download for Linux
 
-[Download the v1.0.10 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.10/DX5-Studio-v1.0.10-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.10.
+[Download the v1.0.11 AppImage](https://github.com/infyrno1010101/dx5-studio/releases/download/v1.0.11/DX5-Studio-v1.0.11-x86_64.AppImage) for x86-64 Linux. It includes Python, Qt and the EQ fitter. In your file manager, allow the file to run as a program and double-click it. Or run the following in the download directory for v1.0.11.
 
 ```bash
-chmod +x DX5-Studio-v1.0.10-x86_64.AppImage
-./DX5-Studio-v1.0.10-x86_64.AppImage
+chmod +x DX5-Studio-v1.0.11-x86_64.AppImage
+./DX5-Studio-v1.0.11-x86_64.AppImage
 ```
 
 Check the lower-right corner of the main window to confirm which version is running.
 
-On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.10-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
+On desktops without usable FUSE, the launcher automatically extracts to a temporary directory and starts the app. A terminal may report the fallback. The package uses the desktop’s Fontconfig library. To skip the mount attempt entirely, run `./DX5-Studio-v1.0.11-x86_64.AppImage --appimage-extract-and-run`. Both installation methods share your local library. Close the first instance before switching. The AppImage needs normal USB HID permissions for hardware control.
 
 ## Install from source on Linux
 
@@ -68,7 +68,7 @@ Choose **+ Device**, enter the brand, model and edition, then click **Set up IEM
 
 Original uses the first usable standard Squiglink stereo pair with the Balanced target and +8 dB bass shelf. If only AutoEQ works, Original uses the first compatible correction with headroom checked. The app generates V, U and W at zero additional bass trim and saves up to three distinct AutoEQ alternatives under **More**. Setup saves locally without applying filters to the DAC.
 
-Photo lookup runs in the background after saving. Use **Manage → Choose picture online…** to replace a missing or incorrect photo. If no usable profile is available, select **Manual entry…** to add an unconfigured device. Use **IEM updates** for a device already in your library.
+Photo lookup runs in the background after saving. Use **Manage → Choose picture online…** to replace a missing or incorrect photo. If no usable profile is available, select **Manual entry…** to add an unconfigured device. For an existing IEM, select it and click **Fill missing** beside its name. This checks both catalogs, verifies a linked or standard Squiglink pair when available and fills missing V, U and W profiles from the saved measurement or Original PEQ. Renamed variations keep their place. An empty device needs a matching measurement or AutoEQ profile to create Original. Setup adds distinct AutoEQ alternatives up to three total and leaves existing tunings, selection, picture and DAC slots alone. Use **IEM updates** to inspect revisions or alternate fits separately.
 
 ## Compare tunings
 

@@ -450,7 +450,7 @@ class AddDevice(QDialog):
             for x in self.parent().items
         ):
             self.help.setText(
-                "This IEM is already in your library. Use IEM updates or Manage to add another tuning."
+                "This IEM is already in your library. Select it and click Fill missing."
             )
             return
         for widget in (self.name, self.manual, self.choices, self.go):
@@ -494,6 +494,74 @@ class AddDevice(QDialog):
             self.cancel.setText("Stopping…")
         else:
             super().reject()
+
+
+class FillMissing(QDialog):
+    def __init__(self, parent, index):
+        super().__init__(parent)
+        self.index = index
+        self.device = parent.items[index]
+        self.setWindowTitle("Fill missing tunings")
+        self.setMinimumWidth(510)
+        layout = box(self, True, 22, 14)
+        layout.addWidget(label(self.device["name"], 18, "white", True))
+        self.status = label("Checking Squiglink and AutoEQ…", 15, ACCENT, True)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.details = label("Existing tunings, pictures and playback stay unchanged.")
+        self.details.setWordWrap(True)
+        layout.addWidget(self.details)
+        self.dismiss = button("Cancel", self.reject)
+        layout.addWidget(self.dismiss)
+        self.task = SquigTask(self)
+        self.task.job = (iem_setup.fill_missing, DATA, self.device)
+        self.task.progress.connect(self.status.setText)
+        self.task.finished.connect(self.complete)
+        self.task.start()
+
+    def reject(self):
+        if self.task:
+            self.task.requestInterruption()
+            self.dismiss.setText("Stopping…")
+            self.dismiss.setEnabled(False)
+        else:
+            super().reject()
+
+    def complete(self):
+        task, self.task = self.task, None
+        task.deleteLater()
+        if task.isInterruptionRequested() or task.result is None:
+            super().reject()
+            return
+        self.dismiss.setText("Close")
+        self.status.setText("Nothing added")
+        if isinstance(task.result, str):
+            self.details.setText(task.result[:350])
+            return
+        updated, notes = task.result
+        window = self.parent()
+        if window.items[self.index] is not self.device:
+            self.details.setText("The device changed during setup. Try again.")
+            return
+        if updated != self.device:
+            start = len(self.device.get("tunings", []))
+            added = [v["tuning"] for v in updated.get("tunings", [])[start:]]
+            if not self.device["text"].strip():
+                added.insert(0, "Original")
+            window.change(updated, self.index)
+            if window.items[self.index] is not updated:
+                self.details.setText("The library could not be saved.")
+                return
+            self.status.setText("Added " + ", ".join(added))
+        elif all(
+            any(
+                v.get("signature") == shape or v["tuning"] == shape
+                for v in updated.get("tunings", [])
+            )
+            for shape in ("V-shaped", "U-shaped", "W-shaped")
+        ):
+            self.status.setText("Original, V, U and W already saved")
+        self.details.setText("\n".join(notes))
 
 
 class Comparison(QWidget):
@@ -1202,7 +1270,14 @@ class Studio(QWidget):
         top.addWidget(self.manage)
         self.title = label("", 23, "white", True)
         self.title.setWordWrap(True)
-        details.addWidget(self.title)
+        heading = box()
+        details.addLayout(heading)
+        heading.addWidget(self.title, 1)
+        self.fill_button = button("Fill missing", self.fill_missing)
+        self.fill_button.setToolTip(
+            "Check Squiglink and AutoEQ and add missing tunings. Keep the current selection and picture."
+        )
+        heading.addWidget(self.fill_button)
         self.info = label("")
         self.info.setWordWrap(True)
         details.addWidget(self.info)
@@ -1636,6 +1711,7 @@ class Studio(QWidget):
         self.delete_tuning.setEnabled(bool(self.item.get("selected")))
         self.view = tunings.selected(self.item)
         self.profile = p = profile(self.view)
+        self.fill_button.setVisible(self.item["kind"] == "IEM")
         self.new_tune.setEnabled(bool(self.item["text"].strip()))
         tones = tonality.summary(self.view)
         self.sound.setVisible(bool(tones))
@@ -1700,6 +1776,7 @@ class Studio(QWidget):
 
     def controls(self):
         ready = bool(self.state and not self.busy)
+        self.fill_button.setEnabled(not self.busy)
         self.tuning_bar.setEnabled(not self.busy or self.worker.job[0] == "preview")
         self.refresh.setEnabled(not self.busy)
         for w in [self.toggle, self.use, self.backup, self.slots]:
@@ -2267,6 +2344,16 @@ class Studio(QWidget):
             items.insert(j, items.pop(i))
             self.commit(items, j)
             self.list.scrollToItem(self.list.currentItem())
+
+    def fill_missing(self):
+        if self.busy or not self.item or self.item["kind"] != "IEM":
+            return
+        self.first = False
+        dlg = FillMissing(self, self.list.currentRow())
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def new_device(self):
         dlg = AddDevice(self)

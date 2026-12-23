@@ -194,6 +194,34 @@ def smoke_test():
         assert tuple(plot.sources) == ("Original", "V", "U", "W")
         assert window.pending_preview is None
         print("One-click IEM setup passed")
+        assert window.fill_button.isVisible()
+        partial = dict(
+            added, tunings=added["tunings"][:2], selected=1, photo=str(example)
+        )
+        with (
+            patch.object(setup, "catalogs", side_effect=lambda *_: (books, [], [])),
+            patch.object(
+                studio.squig, "stereo_pair", return_value=([trace, trace], "")
+            ),
+        ):
+            filled, _ = setup.fill_missing(
+                studio.DATA, partial, lambda _: None, lambda: False
+            )
+            assert dict(filled, tunings=filled["tunings"][:2]) == partial
+            assert [v["tuning"] for v in filled["tunings"]] == [
+                "V-shaped",
+                "U-shaped",
+                "W-shaped",
+            ]
+            again, _ = setup.fill_missing(
+                studio.DATA, filled, lambda _: None, lambda: False
+            )
+            assert again == filled
+        window.change(filled, 1)
+        app.processEvents()
+        assert plot.active_key == "V" and window.pending_preview is None
+        assert window.item["photo"] == str(example)
+        print("Fill missing passed")
         window.close()
         print("DX5 Studio self-test passed")
 

@@ -5,7 +5,7 @@ on:
       version:
         description: Release tag
         required: true
-        default: v1.0.10
+        default: v1.0.11
 permissions:
   contents: read
 concurrency: appimage-release
@@ -53,6 +53,7 @@ jobs:
             grep -Fxq 'Multi-AutoEQ comparison passed' launch.log
             grep -Fxq 'Squiglink comparison passed' launch.log
             grep -Fxq 'One-click IEM setup passed' launch.log
+            grep -Fxq 'Fill missing passed' launch.log
             grep -Fxq 'Portable library self-test passed' launch.log
             grep -q 'DX5 Studio self-test passed' launch.log
             if grep -Ei 'Fontconfig (warning|error)' launch.log; then exit 1; fi

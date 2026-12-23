@@ -122,3 +122,108 @@ class SetupTests(unittest.TestCase):
             self.assertIn("already", d.help.text())
             op.assert_called_once_with("read", None)
             w.close()
+
+    def test_fill_preserves_selected_renamed_and_custom_profiles(self):
+        original = {
+            "name": "Demo One",
+            "kind": "IEM",
+            "photo": "saved.jpg",
+            "picture_id": "a",
+            "text": TEXT,
+            "selected": 1,
+            "tunings": [
+                {"tuning": "My bass", "signature": "V-shaped", "text": TEXT},
+                {"tuning": "Custom", "text": TEXT},
+            ],
+        }
+        from copy import deepcopy
+
+        prior = deepcopy(original)
+        with (
+            patch.object(setup, "catalogs", side_effect=lambda *_: (BOOKS, [AUTO], [])),
+            patch.object(setup.squig_updates, "measure", return_value=("digest", [])),
+            patch.object(
+                setup, "download", return_value=TEXT.replace("300 Hz", "500 Hz")
+            ),
+            patch.object(tunings, "generate", wraps=tunings.generate) as generate,
+        ):
+            updated, _ = setup.fill_missing(None, original, ignore, ignore)
+            self.assertEqual(original, prior)
+            self.assertEqual(dict(updated, tunings=updated["tunings"][:2]), prior)
+            self.assertEqual(
+                [t["tuning"] for t in updated["tunings"][2:]],
+                ["U-shaped", "W-shaped", "AutoEQ · Reviewer"],
+            )
+            again, _ = setup.fill_missing(None, updated, ignore, ignore)
+            self.assertEqual(updated, again)
+            self.assertEqual(generate.call_count, 2)
+            library_transfer.validate([updated], 0, True)
+
+    def test_fill_empty_and_cancel(self):
+        item = {
+            "name": "Demo One",
+            "kind": "IEM",
+            "photo": "saved.png",
+            "photo_source": "custom",
+            "text": "",
+        }
+        with (
+            patch.object(setup, "catalogs", return_value=({}, [AUTO], [])),
+            patch.object(setup, "download", return_value=TEXT),
+        ):
+            self.assertIsNone(setup.fill_missing(None, item, ignore, lambda: True))
+            result, _ = setup.fill_missing(None, item, ignore, ignore)
+            self.assertEqual(result["photo"], item["photo"])
+            self.assertEqual(result["photo_source"], "custom")
+            self.assertTrue(result["text"])
+            self.assertEqual(len(result["tunings"]), 3)
+            self.assertEqual(item["text"], "")
+        with (
+            patch.object(setup, "catalogs", return_value=({}, [], [])),
+            self.assertRaises(ValueError),
+        ):
+            setup.fill_missing(None, item, ignore, ignore)
+
+    def test_fill_button_does_not_write_when_complete(self):
+        app = studio.QApplication.instance() or studio.QApplication([])
+        with (
+            TemporaryDirectory() as temp,
+            patch.object(studio, "DATA", Path(temp)),
+            patch.object(studio, "operate", return_value="Offline") as op,
+            patch.object(setup, "catalogs", return_value=({}, [], [])),
+        ):
+            w = studio.Studio()
+            w.show()
+            w.worker.wait()
+            app.processEvents()
+            item = {
+                "name": "Demo One",
+                "kind": "IEM",
+                "photo": "icon.svg",
+                "text": TEXT,
+                "selected": 2,
+                "tunings": [{"tuning": s + "-shaped", "text": TEXT} for s in "VUW"],
+            }
+            w.commit([item, dict(item, kind="Headphones")], 0)
+
+            def close():
+                dlg = app.activeModalWidget()
+                if dlg.task:
+                    studio.QTimer.singleShot(20, close)
+                else:
+                    dlg.dismiss.click()
+
+            self.assertTrue(w.fill_button.isVisible())
+            with (
+                patch.object(w, "commit") as commit,
+                patch.object(w.photos, "lookup") as photo,
+            ):
+                studio.QTimer.singleShot(20, close)
+                w.fill_button.click()
+                commit.assert_not_called()
+                photo.assert_not_called()
+                self.assertEqual(w.item["selected"], 2)
+            w.list.setCurrentRow(1)
+            self.assertFalse(w.fill_button.isVisible())
+            op.assert_called_once_with("read", None)
+            w.close()
