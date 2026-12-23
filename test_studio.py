@@ -122,6 +122,10 @@ class Tests(unittest.TestCase):
 
             def fill():
                 dlg = app.activeModalWidget()
+                if isinstance(dlg, studio.AddDevice):
+                    QTimer.singleShot(0, fill)
+                    dlg.manual.click()
+                    return
                 dlg.findChild(studio.QLineEdit).setText("New IEM")
                 dlg.accept()
 

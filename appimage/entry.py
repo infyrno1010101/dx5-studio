@@ -8,6 +8,8 @@ import studio
 
 
 def smoke_test():
+    from unittest.mock import patch
+
     import hid
     import numpy as np
 
@@ -173,6 +175,25 @@ def smoke_test():
         assert items[0]["text"] == text
         assert items[0]["tunings"][-4:] == [*extras, squig]
         print("Portable library self-test passed")
+        # Exercise the packaged search and fitter without contacting external sites.
+        books = {"https://demo.squig.link/": ("Lab", [("Test IEM", "Test")])}
+        setup = studio.iem_setup
+        with (
+            patch.object(setup, "catalogs", return_value=(books, [], [])),
+            patch.object(
+                studio.squig, "stereo_pair", return_value=([trace, trace], "")
+            ),
+        ):
+            added, _ = setup.search(
+                studio.DATA, "Test IEM", lambda _: None, lambda: False
+            )
+        transfer.validate([added], 0, False)
+        window.change(added, 1)
+        app.processEvents()
+        assert plot.active_key == "Original"
+        assert tuple(plot.sources) == ("Original", "V", "U", "W")
+        assert window.pending_preview is None
+        print("One-click IEM setup passed")
         window.close()
         print("DX5 Studio self-test passed")
 

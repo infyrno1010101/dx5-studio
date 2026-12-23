@@ -51,6 +51,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+import iem_setup
 import library_transfer as transfer
 import photos
 import squig
@@ -383,6 +384,116 @@ class SquigTask(QThread):
             self.result = fn(*args, self.progress.emit, self.isInterruptionRequested)
         except Exception as exc:  # noqa: BLE001 - report background errors to the dialog
             self.result = str(exc) or type(exc).__name__
+
+
+class AddDevice(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Add a device")
+        self.resize(560, 300)
+        self.task = self.item = None
+        self.options = []
+        self.notes = []
+        layout = box(self, True, 22, 12)
+        layout.addWidget(label("Set up a new IEM", 21, "white", True))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Brand and model, including the edition")
+        self.name.setMaxLength(150)
+        layout.addWidget(self.name)
+        self.choices = QComboBox()
+        self.choices.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.choices.hide()
+        layout.addWidget(self.choices)
+        self.help = label("")
+        self.help.setWordWrap(True)
+        layout.addWidget(self.help)
+        layout.addWidget(label("Local library only  •  No DAC changes", 12, GREEN))
+        layout.addStretch()
+        row = box()
+        layout.addLayout(row)
+        self.manual = button("Manual entry…", self.accept)
+        row.addWidget(self.manual)
+        row.addStretch()
+        self.cancel = button("Cancel", self.reject)
+        self.go = button("Set up IEM", self.start)
+        self.go.setObjectName("apply")
+        self.go.setMinimumSize(188, 44)
+        self.go.setDefault(True)
+        row.addWidget(self.cancel)
+        row.addWidget(self.go)
+        self.name.textChanged.connect(self.reset)
+        self.reset()
+
+    def reset(self):
+        self.options = []
+        self.choices.hide()
+        self.go.setText("Set up IEM")
+        self.go.setEnabled(len(normalize(self.name.text())) >= 2)
+        self.help.setText(
+            "Search Squiglink and AutoEQ for this model and find a photo. Save Original, V, U and W plus up to three AutoEQ alternatives."
+        )
+
+    def start(self):
+        if self.task:
+            return
+        name = self.name.text().strip()
+        job = (iem_setup.search, DATA, name)
+        if self.options:
+            title, rows, auto = self.options[self.choices.currentIndex()]
+            name = rows[0][0] if rows else title
+            job = (iem_setup.build, name, rows, auto, [])
+        if any(
+            x["kind"] == "IEM"
+            and squig_updates.model_key(x["name"]) == squig_updates.model_key(name)
+            for x in self.parent().items
+        ):
+            self.help.setText(
+                "This IEM is already in your library. Use IEM updates or Manage to add another tuning."
+            )
+            return
+        for widget in (self.name, self.manual, self.choices, self.go):
+            widget.setEnabled(False)
+        self.go.setText("Working…")
+        self.help.setText("Searching catalogs…")
+        self.task = SquigTask(self)
+        self.task.job = job
+        self.task.progress.connect(self.help.setText)
+        self.task.finished.connect(self.complete)
+        self.task.start()
+
+    def complete(self):
+        task, self.task = self.task, None
+        task.deleteLater()
+        if task.isInterruptionRequested() or task.result is None:
+            super().reject()
+            return
+        for widget in (self.name, self.manual, self.choices, self.go):
+            widget.setEnabled(True)
+        self.go.setText("Set up IEM")
+        if isinstance(task.result, str):
+            self.help.setText(task.result[:280])
+        elif isinstance(task.result, list):
+            self.options = task.result
+            self.choices.clear()
+            self.choices.addItems([x[0] for x in self.options])
+            self.choices.show()
+            self.help.setText(
+                "Check the model, edition and tips before continuing. Refine the name if your version is missing."
+            )
+            self.go.setText("Use this match")
+        else:
+            self.item, self.notes = task.result
+            self.accept()
+
+    def reject(self):
+        if self.task:
+            self.task.requestInterruption()
+            self.cancel.setEnabled(False)
+            self.cancel.setText("Stopping…")
+        else:
+            super().reject()
 
 
 class Comparison(QWidget):
@@ -2158,10 +2269,31 @@ class Studio(QWidget):
             self.list.scrollToItem(self.list.currentItem())
 
     def new_device(self):
-        self.editor(
-            {"name": "", "kind": "IEM", "photo": "icon.svg", "text": ""},
-            len(self.items),
-        )
+        dlg = AddDevice(self)
+        try:
+            if not dlg.exec():
+                return
+            if dlg.item is None:
+                self.editor(
+                    {
+                        "name": dlg.name.text().strip(),
+                        "kind": "IEM",
+                        "photo": "icon.svg",
+                        "text": "",
+                    },
+                    len(self.items),
+                )
+                return
+            self.first = False
+            index = len(self.items)
+            self.import_picture(dlg.item, index)
+            if len(self.items) > index:
+                self.list.scrollToBottom()
+                self.note.setText(
+                    "   •   ".join(["Saved Original, V, U and W", *dlg.notes])
+                )
+        finally:
+            dlg.deleteLater()
 
     def add_autoeq(self):
         if not self.item["text"].strip():

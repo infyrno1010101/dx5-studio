@@ -1,4 +1,4 @@
-"""Search the AutoEq results list locally. Fetch only explicitly chosen files."""
+"""Search the AutoEq results list locally. Fetch selected files or exact IEM matches during automatic setup."""
 
 import re
 from urllib.parse import quote, unquote
